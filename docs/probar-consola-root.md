@@ -61,7 +61,7 @@ TOKEN=$(curl -s -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
 curl -s $API/root/marcas -H "Authorization: Bearer $TOKEN"
 ```
 
-El token dura una hora (el default de Supabase). En Swagger (<http://localhost:3000/docs>) se pega con el botón **Authorize**.
+El token dura una hora (el default de Supabase). En Swagger (<http://localhost:3000/docs>, con `SWAGGER_ENABLED=true` en el `.env`) se pega con el botón **Authorize**.
 
 ## 3. Etapa 1a: dueños y cuentas ROOT
 

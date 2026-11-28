@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto'
 import {
   BadRequestException,
   ConflictException,
@@ -798,7 +799,8 @@ export class SessionsService {
     return mesa
   }
 
+  /** El código con el que otros comensales se unen a la mesa en modo seguro: de un CSPRNG, no de `Math.random`. */
   private generateCodigoSesion(): string {
-    return String(Math.floor(Math.random() * 999) + 1).padStart(3, '0')
+    return String(randomInt(1, 1000)).padStart(3, '0')
   }
 }

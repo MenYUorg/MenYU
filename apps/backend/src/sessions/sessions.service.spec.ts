@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto'
 import { Test } from '@nestjs/testing'
 import {
   BadRequestException,
@@ -22,6 +23,12 @@ import {
   ESTADO_PAGO_PENDIENTE,
   ESTADO_PAGO_CANCELADO,
 } from '../common/estado-pago.constant'
+
+jest.mock('crypto', () => ({
+  ...jest.requireActual('crypto'),
+  // Espía sobre el randomInt real: los tests pueden fijar el valor con mockReturnValueOnce.
+  randomInt: jest.fn(jest.requireActual('crypto').randomInt),
+}))
 
 const mockPrisma = {
   sesionMesa: {
@@ -157,10 +164,28 @@ describe('SessionsService', () => {
     })
 
     it('tiene padding con ceros — "001" no "1"', () => {
-      // floor(0 * 999) + 1 = 1 → padStart(3, '0') = '001'
-      jest.spyOn(Math, 'random').mockReturnValue(0)
+      // randomInt(1, 1000) = 1 → padStart(3, '0') = '001'
+      ;(randomInt as unknown as jest.Mock).mockReturnValueOnce(1)
       expect((service as any).generateCodigoSesion()).toBe('001')
-      jest.spyOn(Math, 'random').mockRestore()
+    })
+
+    it('sale de crypto.randomInt(1, 1000) y no de Math.random', () => {
+      // Arrange
+      const mathRandom = jest.spyOn(Math, 'random')
+      ;(randomInt as unknown as jest.Mock).mockClear()
+
+      // Act
+      ;(service as any).generateCodigoSesion()
+
+      // Assert: el extremo superior es exclusivo, así que 1000 deja 999 como máximo
+      expect(randomInt).toHaveBeenCalledWith(1, 1000)
+      expect(mathRandom).not.toHaveBeenCalled()
+      mathRandom.mockRestore()
+    })
+
+    it('el extremo superior del rango da "999"', () => {
+      ;(randomInt as unknown as jest.Mock).mockReturnValueOnce(999)
+      expect((service as any).generateCodigoSesion()).toBe('999')
     })
   })
 

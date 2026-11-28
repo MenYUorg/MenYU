@@ -15,7 +15,9 @@ describe('endpoints de pagos', () => {
     procesarWebhookMercadoPago: jest.fn(),
     listarPagosParaRevision: jest.fn(),
   }
-  const DE_LA_SESION = { sesionId: SESION_CLIENTE.sesionId }
+  // Los ids de SesionMesa son UUID: SesionIdDto lo exige, y el `sesionId` de SESION_CLIENTE (compartido con otros specs) no lo es.
+  const SESION_DE_MESA = { ...SESION_CLIENTE, sesionId: '6f1c2a40-5555-4a1b-9c3d-000000000001' }
+  const DE_LA_SESION = { sesionId: SESION_DE_MESA.sesionId }
 
   beforeAll(async () => {
     api = await crearAppDeEndpoints(PaymentsController, [{ provide: PaymentsService, useValue: payments }])
@@ -31,11 +33,11 @@ describe('endpoints de pagos', () => {
       payments.solicitarEfectivo.mockResolvedValue({ ok: true })
 
       // Act
-      const res = await api.pedir('post', '/payments/solicitar-efectivo', { sesion: SESION_CLIENTE, body: DE_LA_SESION })
+      const res = await api.pedir('post', '/payments/solicitar-efectivo', { sesion: SESION_DE_MESA, body: DE_LA_SESION })
 
       // Assert
       expect(res.status).toBe(201)
-      expect(payments.solicitarEfectivo).toHaveBeenCalledWith(SESION_CLIENTE.sesionId)
+      expect(payments.solicitarEfectivo).toHaveBeenCalledWith(SESION_DE_MESA.sesionId)
     })
 
     it('POST /payments/mercadopago/crear-preferencia pasa el Origin del navegador', async () => {
@@ -44,13 +46,13 @@ describe('endpoints de pagos', () => {
 
       // Act
       const res = await api
-        .pedir('post', '/payments/mercadopago/crear-preferencia', { sesion: SESION_CLIENTE, body: DE_LA_SESION })
+        .pedir('post', '/payments/mercadopago/crear-preferencia', { sesion: SESION_DE_MESA, body: DE_LA_SESION })
         .set('Origin', 'https://menyu-cliente.vercel.app')
 
       // Assert
       expect(res.status).toBe(201)
       expect(res.body).toEqual({ initPoint: 'https://mp.test/checkout' })
-      expect(payments.crearPreferenciaMercadoPago).toHaveBeenCalledWith(SESION_CLIENTE.sesionId, 'https://menyu-cliente.vercel.app')
+      expect(payments.crearPreferenciaMercadoPago).toHaveBeenCalledWith(SESION_DE_MESA.sesionId, 'https://menyu-cliente.vercel.app')
     })
 
     it('sin JWT de sesión responde 401', async () => {
@@ -70,6 +72,19 @@ describe('endpoints de pagos', () => {
 
         // Assert
         expect(res.status).toBe(403)
+        expect(payments.solicitarEfectivo).not.toHaveBeenCalled()
+        expect(payments.crearPreferenciaMercadoPago).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each(['/payments/solicitar-efectivo', '/payments/mercadopago/crear-preferencia'])(
+      'POST %s sin sesionId en el body responde 400 y no llega al service (el guard pasa, el pipe valida)',
+      async (ruta) => {
+        // Act
+        const res = await api.pedir('post', ruta, { sesion: SESION_DE_MESA, body: {} })
+
+        // Assert
+        expect(res.status).toBe(400)
         expect(payments.solicitarEfectivo).not.toHaveBeenCalled()
         expect(payments.crearPreferenciaMercadoPago).not.toHaveBeenCalled()
       },

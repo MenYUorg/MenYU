@@ -42,7 +42,7 @@ All requests are processed by `ValidationPipe({ whitelist: true, transform: true
 
 ### Swagger UI
 
-Available at `/docs` while the server is running.
+Available at `/docs` while the server is running with `SWAGGER_ENABLED=true` (off by default).
 
 ---
 
