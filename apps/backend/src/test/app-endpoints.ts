@@ -6,13 +6,13 @@ import {
   Provider,
   Type,
   UnauthorizedException,
-  ValidationPipe,
 } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Test } from '@nestjs/testing'
 import { SupabaseAuthGuard } from '../auth/guards/supabase-auth.guard'
 import { AccesoService } from '../auth/supabase/acceso.service'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
+import { pipeDeValidacion } from '../configurar-app'
 import { accesoDeTest } from './acceso-de-test'
 
 export { CUENTAS, MOZOS, MUNDO } from './acceso-de-test'
@@ -28,8 +28,8 @@ export { CUENTAS, MOZOS, MUNDO } from './acceso-de-test'
  * - El ValidationPipe es el mismo que en main.ts.
  */
 
-/** El ValidationPipe global de main.ts, que lo arma inline: si cambia allá, hay que cambiarlo acá. */
-export const pipeDeValidacion = () => new ValidationPipe({ whitelist: true, transform: true })
+/** El mismo ValidationPipe que arma configurarApp (src/configurar-app.ts). */
+export { pipeDeValidacion }
 
 /** Una cuenta de Supabase sin `Usuario` (por ejemplo, del registro público): SupabaseAuthGuard da 403. */
 export const SIN_USUARIO = 'sin-usuario'

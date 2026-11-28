@@ -46,7 +46,7 @@ El comensal entra por **web-cliente**: en el home (Discovery) elige el restauran
 
 | App | Puerto | Notas |
 |---|---|---|
-| Backend (`@menyu/api`) | `3000` | `http://localhost:3000/api`, Swagger en `/docs` |
+| Backend (`@menyu/api`) | `3000` | `http://localhost:3000/api`, Swagger en `/docs` (con `SWAGGER_ENABLED=true` en el `.env`) |
 | web-cliente | `5176` | Vite asigna el puerto libre más alto de este rango si está ocupado |
 | web-staff | `5175` | mozo + cocina |
 | web-admin | `5174` | dueño / gerente |
