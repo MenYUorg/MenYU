@@ -31,6 +31,8 @@ export interface OpcionesDeLaApp {
 export interface OpcionesE2e {
   /** El `Usuario.id` de quien pide. */
   usuarioId?: string
+  /** Token de la sesión de mesa del comensal (SessionAuthGuard, el real): va en Authorization. */
+  token?: string
   body?: object
   query?: Record<string, string>
 }
@@ -68,9 +70,10 @@ export async function crearAppE2e({ reemplazos = [] }: OpcionesDeLaApp = {}): Pr
 
   return {
     prisma,
-    pedir(metodo, ruta, { usuarioId, body, query } = {}) {
+    pedir(metodo, ruta, { usuarioId, token, body, query } = {}) {
       let req = request(app.getHttpServer())[metodo](ruta)
       if (usuarioId) req = req.set('x-test-usuario', usuarioId)
+      if (token) req = req.set('Authorization', `Bearer ${token}`)
       if (query) req = req.query(query)
       return body ? req.send(body) : req
     },

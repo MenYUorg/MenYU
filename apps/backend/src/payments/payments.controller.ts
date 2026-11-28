@@ -22,6 +22,7 @@ import { ADMINISTRACION, SALON } from '../auth/roles-del-personal'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { PaymentsService } from './payments.service'
 import { ConfirmarEfectivoDto } from './dto/confirmar-efectivo.dto'
+import { SesionIdDto } from './dto/sesion-id.dto'
 import { evaluarFirmaDelWebhook } from './firma-del-webhook'
 import { clasificarErrorDelWebhook, mensajeDelError } from './clasificar-error-del-webhook'
 
@@ -54,7 +55,7 @@ export class PaymentsController implements OnModuleInit {
   @UseGuards(SessionAuthGuard)
   @ApiOperation({ summary: 'Registrar intención de pago en efectivo' })
   @ApiResponse({ status: 201, description: 'Pago en efectivo registrado' })
-  solicitarEfectivo(@Body() body: { sesionId: string }) {
+  solicitarEfectivo(@Body() body: SesionIdDto) {
     return this.payments.solicitarEfectivo(body.sesionId)
   }
 
@@ -92,7 +93,7 @@ export class PaymentsController implements OnModuleInit {
   @UseGuards(SessionAuthGuard)
   @ApiOperation({ summary: 'Crear preferencia de pago con Mercado Pago' })
   crearPreferenciaMP(
-    @Body() body: { sesionId: string },
+    @Body() body: SesionIdDto,
     @Headers('origin') origin?: string,
   ) {
     return this.payments.crearPreferenciaMercadoPago(body.sesionId, origin)
