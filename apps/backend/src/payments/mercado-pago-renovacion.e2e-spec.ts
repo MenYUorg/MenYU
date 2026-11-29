@@ -113,7 +113,9 @@ describe('Renovación del token de Mercado Pago contra Postgres (e2e, DT-05)', (
 
     await expect(oauth.getAccessTokenDecrypted(id)).rejects.toThrow('no tiene Mercado Pago conectado')
 
-    expect(await guardado(id)).toMatchObject({ mpAccessToken: null, mpRefreshToken: null, mpUserId: null, mpTokenExpiresAt: null })
+    const fila = await guardado(id)
+    expect(fila).toMatchObject({ mpAccessToken: null, mpRefreshToken: null, mpUserId: null, mpTokenExpiresAt: null })
+    expect(fila.mpDesconectadoEn).toBeInstanceOf(Date)
   })
 
   it('4. un 401 de Mercado Pago no toca los tokens guardados', async () => {
