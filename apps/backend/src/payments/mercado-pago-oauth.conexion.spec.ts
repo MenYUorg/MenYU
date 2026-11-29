@@ -66,7 +66,7 @@ describe('conexión de la cuenta de Mercado Pago', () => {
     jest.restoreAllMocks()
   })
 
-  describe('conectar (OWNER o GERENTE del restaurante)', () => {
+  describe('conectar (solo el OWNER: define a qué cuenta va la plata)', () => {
     it('sin token responde 401, y una cuenta de Supabase sin Usuario 403', async () => {
       expect((await conectar()).status).toBe(401)
       expect((await conectar(SIN_USUARIO)).status).toBe(403)
@@ -74,7 +74,6 @@ describe('conexión de la cuenta de Mercado Pago', () => {
 
     it.each([
       ['el OWNER de la marca', CUENTAS.OWNER_A],
-      ['el GERENTE del restaurante', CUENTAS.GERENTE],
     ])('%s recibe la URL de autorización, con un state que no es el id del restaurante y lleva su cuenta', async (_caso, cuenta) => {
       const res = await conectar(cuenta)
 
@@ -89,13 +88,15 @@ describe('conexión de la cuenta de Mercado Pago', () => {
     })
 
     it.each([
+      ['el GERENTE del restaurante (ve el estado, pero no conecta)', CUENTAS.GERENTE],
       ['el OWNER de otra marca', CUENTAS.OWNER_B],
       ['el MOZO', CUENTAS.MOZO],
       ['ROOT (no es un bypass)', CUENTAS.ROOT],
-    ])('%s recibe 403', async (_caso, cuenta) => {
+    ])('%s recibe 403 y no se genera ninguna URL', async (_caso, cuenta) => {
       const res = await conectar(cuenta)
 
       expect(res.status).toBe(403)
+      expect(res.body.url).toBeUndefined()
     })
   })
 

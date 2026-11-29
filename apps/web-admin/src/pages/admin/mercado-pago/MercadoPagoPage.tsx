@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { EstadoConexionMercadoPago } from '@menyu/types'
 import { api } from '../../../services/api'
-import { useContextStore } from '../../../store/contextStore'
+import { useContextStore, useRolActual } from '../../../store/contextStore'
 import { C, botonPrimario, tarjeta, tituloSeccion, textoAyuda } from '../marca/estilos'
 import { bannerError, subtituloPagina, tituloPagina } from '../cajas/estilos'
 
@@ -23,10 +23,11 @@ function avisoDelResultado(mp: string | null, motivo: string | null): { texto: s
 
 /**
  * La conexión de Mercado Pago del restaurante: si está conectada, hasta cuándo, y el botón para conectar o reconectar.
- * OWNER y GERENTE. El botón pide la URL de autorización y navega a Mercado Pago; la vuelta es `?mp=`.
+ * OWNER y GERENTE ven el estado; conectar y reconectar es solo del OWNER (define a qué cuenta va la plata). El botón pide la URL de autorización y navega a Mercado Pago; la vuelta es `?mp=`.
  */
 export function MercadoPagoPage() {
   const { selectedRestauranteId } = useContextStore()
+  const puedeConectar = useRolActual() === 'OWNER'
   const [params] = useSearchParams()
   const [lectura, setLectura] = useState<Lectura | null>(null)
   const [yendo, setYendo] = useState(false)
@@ -107,7 +108,8 @@ export function MercadoPagoPage() {
             <strong>Se desconectó el {fecha(datos.desconectadoEn)}.</strong> Mercado Pago rechazó el acceso (por ejemplo, si se revocó desde la cuenta del vendedor). Reconectá para volver a cobrar desde la app.
           </p>
         )}
-        {datos && (
+        {datos && !puedeConectar && <p style={textoAyuda}>Solo el dueño puede conectar o reconectar Mercado Pago.</p>}
+        {datos && puedeConectar && (
           <button type="button" onClick={() => void conectar()} disabled={yendo} style={{ ...botonPrimario, alignSelf: 'flex-start', opacity: yendo ? 0.6 : 1 }}>
             {datos.conectado || datos.desconectadoEn ? 'Reconectar' : 'Conectar'} Mercado Pago
           </button>

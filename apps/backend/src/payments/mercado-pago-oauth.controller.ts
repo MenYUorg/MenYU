@@ -14,9 +14,10 @@ export class MercadoPagoOAuthController {
 
   constructor(private readonly oauth: MercadoPagoOAuthService) {}
 
-  // Devuelve la URL (no redirige): el panel la pide con su token y después navega. OWNER o GERENTE del restaurante.
+  // Devuelve la URL (no redirige): el panel la pide con su token y después navega. Solo el OWNER: conectar define a qué
+  // cuenta de Mercado Pago va la plata de los cobros.
   @Get('conectar')
-  @RequiereRolEn({ query: 'restauranteId' }, ...ADMINISTRACION)
+  @RequiereRolEn({ query: 'restauranteId' }, 'OWNER')
   async conectar(@Query('restauranteId') restauranteId: string, @UsuarioActual() usuario: UsuarioAutenticado) {
     return { url: await this.oauth.buildAuthUrl(restauranteId, usuario) }
   }

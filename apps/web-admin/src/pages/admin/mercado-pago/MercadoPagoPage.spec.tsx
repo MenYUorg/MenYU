@@ -4,9 +4,11 @@ import { api, ApiError } from '../../../services/api'
 import { MercadoPagoPage } from './MercadoPagoPage'
 
 let restauranteActual: string | null = 'rest-1'
+let rolActual: 'OWNER' | 'GERENTE' | null = 'OWNER'
 
 vi.mock('../../../store/contextStore', () => ({
   useContextStore: () => ({ selectedRestauranteId: restauranteActual }),
+  useRolActual: () => rolActual,
 }))
 vi.mock('../../../services/api', async () => ({
   ...(await vi.importActual<typeof import('../../../services/api')>('../../../services/api')),
@@ -28,6 +30,7 @@ async function abrir(busqueda = '') {
 beforeEach(() => {
   vi.resetAllMocks()
   restauranteActual = 'rest-1'
+  rolActual = 'OWNER'
   vi.stubGlobal('location', { ...window.location, assign: asignar })
 })
 
@@ -61,6 +64,17 @@ describe('MercadoPagoPage', () => {
 
     expect(screen.getByText(/Se desconectó el 20 de noviembre de 2026/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reconectar Mercado Pago' })).toBeInTheDocument()
+  })
+
+  it('el GERENTE ve el estado, sin botón, y el texto de que solo el dueño conecta', async () => {
+    rolActual = 'GERENTE'
+    mp.estado.mockResolvedValue({ conectado: false, venceEn: null, desconectadoEn: '2026-11-20T10:00:00.000Z' })
+
+    await abrir()
+
+    expect(screen.getByText(/Se desconectó el 20 de noviembre de 2026/)).toBeInTheDocument()
+    expect(screen.getByText('Solo el dueño puede conectar o reconectar Mercado Pago.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Mercado Pago/ })).not.toBeInTheDocument()
   })
 
   it('el botón pide la URL de autorización y navega a ella', async () => {
