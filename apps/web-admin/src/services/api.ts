@@ -29,6 +29,7 @@ import type {
   InformacionLocal,
   PreguntaFrecuente,
   CajasAbiertas,
+  PagoParaRevision,
   CajaDelRestaurante,
   Comanda,
   PaginaDeTurnos,
@@ -335,6 +336,9 @@ export const api = {
     pagos: {
       listSesiones: (restauranteId: string) =>
         req<SesionResumen[]>('GET', `/payments/sesiones?restauranteId=${encodeURIComponent(restauranteId)}`),
+      /** Los pagos de Mercado Pago marcados para revisión, más nuevos primero (hasta 200). OWNER o GERENTE. */
+      paraRevision: (restauranteId: string) =>
+        req<PagoParaRevision[]>('GET', `/payments/requieren-revision?restauranteId=${encodeURIComponent(restauranteId)}`),
     },
 
     sessions: {
