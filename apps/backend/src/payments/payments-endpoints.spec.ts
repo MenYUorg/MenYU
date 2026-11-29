@@ -1,7 +1,7 @@
 import { AppDeEndpoints, CUENTAS, MUNDO, SESION_CLIENTE, SIN_USUARIO, USUARIOS, crearAppDeEndpoints } from '../test/app-endpoints'
 import { PaymentsController } from './payments.controller'
 import { PaymentsService } from './payments.service'
-import { Logger } from '@nestjs/common'
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { MercadoPagoNoConectadoError } from './clasificar-error-del-webhook'
 
@@ -14,6 +14,7 @@ describe('endpoints de pagos', () => {
     crearPreferenciaMercadoPago: jest.fn(),
     procesarWebhookMercadoPago: jest.fn(),
     listarPagosParaRevision: jest.fn(),
+    resolverRevisionDePago: jest.fn(),
   }
   // Los ids de SesionMesa son UUID: SesionIdDto lo exige, y el `sesionId` de SESION_CLIENTE (compartido con otros specs) no lo es.
   const SESION_DE_MESA = { ...SESION_CLIENTE, sesionId: '6f1c2a40-5555-4a1b-9c3d-000000000001' }
@@ -288,6 +289,93 @@ describe('endpoints de pagos', () => {
       expect(res.status).toBe(400)
       expect(res.body.message).toBe('Falta restauranteId en la query')
       expect(payments.listarPagosParaRevision).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('POST /payments/:id/resolver-revision (OWNER y GERENTE del restaurante)', () => {
+    const PAGO_ID = '6f1c2a40-7777-4a1b-9c3d-000000000001'
+    const RUTA = `/payments/${PAGO_ID}/resolver-revision`
+
+    it.each([
+      ['el OWNER de la marca', CUENTAS.OWNER_A, MUNDO.REST_1],
+      ['el OWNER de la marca, en una sucursal sin personal propio', CUENTAS.OWNER_A, MUNDO.REST_2],
+      ['el GERENTE del restaurante', CUENTAS.GERENTE, MUNDO.REST_1],
+    ])('%s: 200, delega con el pago, el restaurante, la nota y la cuenta', async (_caso, cuenta, restauranteId) => {
+      payments.resolverRevisionDePago.mockResolvedValue({ ok: true })
+
+      const res = await api.pedir('post', RUTA, { cuenta, body: { restauranteId, nota: 'Devuelto desde MP' } })
+
+      expect(res.status).toBe(200)
+      expect(res.body).toEqual({ ok: true })
+      expect(payments.resolverRevisionDePago).toHaveBeenCalledWith(PAGO_ID, restauranteId, 'Devuelto desde MP', expect.objectContaining({ id: cuenta.id }))
+    })
+
+    it('la nota es opcional', async () => {
+      payments.resolverRevisionDePago.mockResolvedValue({ ok: true })
+
+      const res = await api.pedir('post', RUTA, { cuenta: CUENTAS.OWNER_A, body: { restauranteId: MUNDO.REST_1 } })
+
+      expect(res.status).toBe(200)
+      expect(payments.resolverRevisionDePago).toHaveBeenCalledWith(PAGO_ID, MUNDO.REST_1, undefined, expect.anything())
+    })
+
+    it('sin sesión: 401; con el token de la sesión de mesa: 401', async () => {
+      const sinSesion = await api.pedir('post', RUTA, { body: { restauranteId: MUNDO.REST_1 } })
+      const deMesa = await api.pedir('post', RUTA, { sesion: SESION_CLIENTE, body: { restauranteId: MUNDO.REST_1 } })
+
+      expect([sinSesion.status, deMesa.status]).toEqual([401, 401])
+      expect(payments.resolverRevisionDePago).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['el MOZO del restaurante', CUENTAS.MOZO, MUNDO.REST_1],
+      ['el JEFE_SALON del restaurante', CUENTAS.JEFE_SALON, MUNDO.REST_1],
+      ['la COCINA del restaurante', CUENTAS.COCINA, MUNDO.REST_1],
+      ['el OWNER de otra marca', CUENTAS.OWNER_B, MUNDO.REST_1],
+      ['el OWNER indicando un restaurante de otra marca', CUENTAS.OWNER_A, MUNDO.REST_B],
+      ['el GERENTE indicando otro restaurante de su marca', CUENTAS.GERENTE, MUNDO.REST_2],
+      ['ROOT', CUENTAS.ROOT, MUNDO.REST_1],
+    ])('%s: 403, sin llamar al servicio', async (_caso, cuenta, restauranteId) => {
+      const res = await api.pedir('post', RUTA, { cuenta, body: { restauranteId } })
+
+      expect(res.status).toBe(403)
+      expect(payments.resolverRevisionDePago).not.toHaveBeenCalled()
+    })
+
+    it('una cuenta de Supabase sin Usuario: 403', async () => {
+      const res = await api.pedir('post', RUTA, { cuenta: SIN_USUARIO, body: { restauranteId: MUNDO.REST_1 } })
+
+      expect(res.status).toBe(403)
+      expect(payments.resolverRevisionDePago).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['una nota de más de 500 caracteres', { restauranteId: MUNDO.REST_1, nota: 'x'.repeat(501) }, RUTA],
+      ['una nota que no es texto', { restauranteId: MUNDO.REST_1, nota: 12 }, RUTA],
+      ['un id de pago que no es un UUID', { restauranteId: MUNDO.REST_1 }, '/payments/no-es-un-uuid/resolver-revision'],
+    ])('%s: 400, sin llegar al servicio', async (_caso, body, ruta) => {
+      const res = await api.pedir('post', ruta, { cuenta: CUENTAS.OWNER_A, body })
+
+      expect(res.status).toBe(400)
+      expect(payments.resolverRevisionDePago).not.toHaveBeenCalled()
+    })
+
+    it('una nota de exactamente 500 caracteres entra', async () => {
+      payments.resolverRevisionDePago.mockResolvedValue({ ok: true })
+
+      const res = await api.pedir('post', RUTA, { cuenta: CUENTAS.OWNER_A, body: { restauranteId: MUNDO.REST_1, nota: 'x'.repeat(500) } })
+
+      expect(res.status).toBe(200)
+    })
+
+    it('los 404 y 409 del servicio llegan tal cual', async () => {
+      payments.resolverRevisionDePago.mockRejectedValueOnce(new NotFoundException('Pago no encontrado'))
+      const noExiste = await api.pedir('post', RUTA, { cuenta: CUENTAS.OWNER_A, body: { restauranteId: MUNDO.REST_1 } })
+      payments.resolverRevisionDePago.mockRejectedValueOnce(new ConflictException('Este pago ya estaba resuelto'))
+      const repetido = await api.pedir('post', RUTA, { cuenta: CUENTAS.OWNER_A, body: { restauranteId: MUNDO.REST_1 } })
+
+      expect([noExiste.status, repetido.status]).toEqual([404, 409])
+      expect(repetido.body.message).toBe('Este pago ya estaba resuelto')
     })
   })
 

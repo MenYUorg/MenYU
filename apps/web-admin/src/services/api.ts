@@ -339,6 +339,9 @@ export const api = {
       /** Los pagos de Mercado Pago marcados para revisión, más nuevos primero (hasta 200). OWNER o GERENTE. */
       paraRevision: (restauranteId: string) =>
         req<PagoParaRevision[]>('GET', `/payments/requieren-revision?restauranteId=${encodeURIComponent(restauranteId)}`),
+      /** Registra que se atendió un pago para revisar (no mueve plata). 409 si ya estaba resuelto; 404 si no es de ese restaurante. */
+      resolverRevision: (pagoId: string, restauranteId: string, nota?: string) =>
+        req<{ ok: boolean }>('POST', `/payments/${encodeURIComponent(pagoId)}/resolver-revision`, { restauranteId, ...(nota ? { nota } : {}) }),
     },
 
     sessions: {

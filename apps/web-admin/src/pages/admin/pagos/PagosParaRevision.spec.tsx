@@ -6,10 +6,11 @@ import { TEXTOS_DE_REVISION, textoDeRevision } from './motivosDeRevision'
 
 vi.mock('../../../services/api', async () => ({
   ...(await vi.importActual<typeof import('../../../services/api')>('../../../services/api')),
-  api: { pagos: { paraRevision: vi.fn() } },
+  api: { pagos: { paraRevision: vi.fn(), resolverRevision: vi.fn() } },
 }))
 
 const paraRevision = vi.mocked(api.pagos.paraRevision)
+const resolverRevision = vi.mocked(api.pagos.resolverRevision)
 
 const pago = (cambios: Partial<PagoParaRevision>): PagoParaRevision => ({
   pagoId: 'p-1',
@@ -118,5 +119,124 @@ describe('PagosParaRevision', () => {
 
     expect(paraRevision).toHaveBeenLastCalledWith('rest-2')
     expect(screen.queryByRole('button', { name: /Para revisar/ })).not.toBeInTheDocument()
+  })
+
+  describe('marcar como resuelto', () => {
+    const dos = () => [pago({}), pago({ pagoId: 'p-2', mesaNumero: '7', motivo: 'aprobado-sin-turno', estado: 'aprobado' })]
+    const filaDe = (mesa: string) => screen.getByText(`Mesa ${mesa}`).closest('li') as HTMLElement
+    const tocar = (elemento: HTMLElement) => act(async () => { fireEvent.click(elemento) })
+
+    async function abrirResolviendo(mesa = '4') {
+      paraRevision.mockResolvedValue(dos())
+      await abrir()
+      fireEvent.click(encabezado())
+      await tocar(within(filaDe(mesa)).getByRole('button', { name: 'Marcar como resuelto' }))
+      return filaDe(mesa)
+    }
+
+    it('abre un cuadro con la nota opcional y aclara que no mueve plata', async () => {
+      const fila = await abrirResolviendo()
+
+      expect(within(fila).getByLabelText('Nota (opcional)')).toBeInTheDocument()
+      expect(within(fila).getByText(/no devuelve ni mueve plata/)).toBeInTheDocument()
+      expect(within(fila).getByText('0/500')).toBeInTheDocument()
+      expect(resolverRevision).not.toHaveBeenCalled()
+    })
+
+    it('con nota: la manda recortada, la fila sale, baja el contador y avisa', async () => {
+      resolverRevision.mockResolvedValue({ ok: true })
+      const fila = await abrirResolviendo()
+      fireEvent.change(within(fila).getByLabelText('Nota (opcional)'), { target: { value: '  Devuelto desde MP  ' } })
+
+      await tocar(within(fila).getByRole('button', { name: 'Confirmar' }))
+
+      expect(resolverRevision).toHaveBeenCalledWith('p-1', 'rest-1', 'Devuelto desde MP')
+      expect(screen.queryByText('Mesa 4')).not.toBeInTheDocument()
+      expect(screen.getByText('Mesa 7')).toBeInTheDocument()
+      expect(encabezado()).toHaveTextContent('Para revisar (1)')
+      expect(screen.getByText('Pago marcado como resuelto.')).toBeInTheDocument()
+    })
+
+    it('sin nota: no manda el campo', async () => {
+      resolverRevision.mockResolvedValue({ ok: true })
+      const fila = await abrirResolviendo()
+
+      await tocar(within(fila).getByRole('button', { name: 'Confirmar' }))
+
+      expect(resolverRevision).toHaveBeenCalledWith('p-1', 'rest-1', undefined)
+    })
+
+    it('la nota no pasa de 500 caracteres y el contador la cuenta', async () => {
+      const fila = await abrirResolviendo()
+      const campo = within(fila).getByLabelText('Nota (opcional)')
+
+      expect(campo).toHaveAttribute('maxlength', '500')
+      fireEvent.change(campo, { target: { value: 'abc' } })
+
+      expect(within(fila).getByText('3/500')).toBeInTheDocument()
+    })
+
+    it('mientras envía bloquea los botones: un doble clic manda un solo pedido', async () => {
+      let resolver!: (v: { ok: boolean }) => void
+      resolverRevision.mockReturnValue(new Promise((res) => { resolver = res }))
+      const fila = await abrirResolviendo()
+      const confirmar = within(fila).getByRole('button', { name: 'Confirmar' })
+
+      await tocar(confirmar)
+      await tocar(confirmar)
+
+      expect(resolverRevision).toHaveBeenCalledTimes(1)
+      expect(confirmar).toBeDisabled()
+      expect(within(fila).getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+      await act(async () => resolver({ ok: true }))
+    })
+
+    it('Cancelar cierra el cuadro sin pedir nada y borra la nota', async () => {
+      const fila = await abrirResolviendo()
+      fireEvent.change(within(fila).getByLabelText('Nota (opcional)'), { target: { value: 'algo' } })
+
+      await tocar(within(fila).getByRole('button', { name: 'Cancelar' }))
+
+      expect(resolverRevision).not.toHaveBeenCalled()
+      expect(within(fila).queryByLabelText('Nota (opcional)')).not.toBeInTheDocument()
+      await tocar(within(fila).getByRole('button', { name: 'Marcar como resuelto' }))
+      expect(within(fila).getByLabelText('Nota (opcional)')).toHaveValue('')
+    })
+
+    it('si falla el pedido avisa, deja la fila y permite reintentar', async () => {
+      resolverRevision.mockRejectedValueOnce(new ApiError(500, 'boom'))
+      const fila = await abrirResolviendo()
+
+      await tocar(within(fila).getByRole('button', { name: 'Confirmar' }))
+
+      expect(within(fila).getByRole('alert')).toHaveTextContent('No se pudo marcar como resuelto')
+      expect(within(fila).getByRole('button', { name: 'Confirmar' })).toBeEnabled()
+      expect(screen.getByText('Mesa 4')).toBeInTheDocument()
+    })
+
+    it('un 409 (ya estaba resuelto) vuelve a leer la lista y lo avisa', async () => {
+      resolverRevision.mockRejectedValueOnce(new ApiError(409, 'Este pago ya estaba resuelto'))
+      const fila = await abrirResolviendo()
+      paraRevision.mockResolvedValue([pago({ pagoId: 'p-2', mesaNumero: '7' })])
+
+      await tocar(within(fila).getByRole('button', { name: 'Confirmar' }))
+
+      expect(paraRevision).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('Mesa 4')).not.toBeInTheDocument()
+      expect(screen.getByText('Este pago ya estaba resuelto. Se actualizó la lista.')).toBeInTheDocument()
+    })
+
+    it('al resolver el último, la sección desaparece y queda el aviso', async () => {
+      paraRevision.mockResolvedValue([pago({})])
+      resolverRevision.mockResolvedValue({ ok: true })
+      await abrir()
+      fireEvent.click(encabezado())
+      await tocar(screen.getByRole('button', { name: 'Marcar como resuelto' }))
+
+      await tocar(screen.getByRole('button', { name: 'Confirmar' }))
+
+      expect(screen.queryByRole('button', { name: /Para revisar/ })).not.toBeInTheDocument()
+      expect(screen.getByText('Pago marcado como resuelto.')).toBeInTheDocument()
+    })
   })
 })

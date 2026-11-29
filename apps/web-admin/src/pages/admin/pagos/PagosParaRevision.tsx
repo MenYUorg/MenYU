@@ -5,6 +5,7 @@ import { api } from '../../../services/api'
 import { C, textoAyuda } from '../marca/estilos'
 import { bannerError } from '../cajas/estilos'
 import { textoDeRevision } from './motivosDeRevision'
+import { ResolverRevision } from './ResolverRevision'
 
 type Lectura =
   | { restauranteId: string; estado: 'listo'; pagos: PagoParaRevision[] }
@@ -19,6 +20,7 @@ const enlaceDeTexto = { background: 'none', border: 'none', padding: 0, color: '
 export function PagosParaRevision({ restauranteId }: { restauranteId: string }) {
   const [lectura, setLectura] = useState<Lectura | null>(null)
   const [abierta, setAbierta] = useState(false)
+  const [aviso, setAviso] = useState<string | null>(null)
 
   const leer = useCallback(async () => {
     try {
@@ -34,6 +36,15 @@ export function PagosParaRevision({ restauranteId }: { restauranteId: string }) 
     void leer()
   }, [leer])
 
+  const alResolver = (pagoId: string) => {
+    setAviso('Pago marcado como resuelto.')
+    setLectura((l) => (l?.estado === 'listo' ? { ...l, pagos: l.pagos.filter((p) => p.pagoId !== pagoId) } : l))
+  }
+  const alYaResuelto = (mensaje: string) => {
+    setAviso(`${mensaje}. Se actualizó la lista.`)
+    void leer()
+  }
+
   // Lo de otro restaurante no vale: hasta que llegue la lectura del elegido, no se muestra nada.
   const actual = lectura?.restauranteId === restauranteId ? lectura : null
   if (!actual) return null
@@ -46,7 +57,9 @@ export function PagosParaRevision({ restauranteId }: { restauranteId: string }) 
       </div>
     )
   }
-  if (actual.pagos.length === 0) return null
+  if (actual.pagos.length === 0) {
+    return aviso ? <div role="status" style={{ ...textoAyuda, marginBottom: 20 }}>{aviso}</div> : null
+  }
 
   const { pagos } = actual
   return (
@@ -63,6 +76,8 @@ export function PagosParaRevision({ restauranteId }: { restauranteId: string }) 
         <span style={{ ...textoAyuda, flex: 1 }}>Pagos de Mercado Pago que hay que mirar a mano</span>
         <span aria-hidden="true">{abierta ? '▲' : '▼'}</span>
       </button>
+
+      {aviso && <p role="status" style={{ ...textoAyuda, padding: '0 16px 10px' }}>{aviso}</p>}
 
       {abierta && (
         <ul style={{ listStyle: 'none', margin: 0, padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -81,6 +96,7 @@ export function PagosParaRevision({ restauranteId }: { restauranteId: string }) 
                 <p style={{ ...textoAyuda, color: C.navy, fontWeight: 600 }}>{texto.titulo}</p>
                 <p style={textoAyuda}>{texto.que}</p>
                 <p style={{ ...textoAyuda, color: '#374151' }}><strong>Qué hacer: </strong>{texto.hacer}</p>
+                <ResolverRevision pagoId={pago.pagoId} restauranteId={restauranteId} onResuelto={() => alResolver(pago.pagoId)} onYaResuelto={alYaResuelto} />
               </li>
             )
           })}

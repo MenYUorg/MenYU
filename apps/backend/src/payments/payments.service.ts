@@ -67,6 +67,8 @@ export interface PagoParaRevision {
   creadoEn: string
 }
 
+const MENSAJE_REVISION_YA_RESUELTA = 'Este pago ya estaba resuelto'
+
 /** Tope de `listarPagosParaRevision`. */
 export const MAX_PAGOS_PARA_REVISION = 200
 
@@ -150,12 +152,12 @@ export class PaymentsService {
 
   /**
    * Los pagos que el webhook marcó para revisión (`requiereRevision`), del restaurante y más nuevos primero. El rol lo
-   * exige la ruta (`@RequiereRolEn`). Con tope: todavía no hay cómo marcarlos como resueltos y la lista solo crece.
+   * exige la ruta (`@RequiereRolEn`). Sin los ya resueltos (`resolverRevisionDePago`). Con tope: si nadie los resuelve la lista crece.
    * `select` explícito: ni comensales ni quién cobró.
    */
   async listarPagosParaRevision(restauranteId: string): Promise<PagoParaRevision[]> {
     const pagos = await this.prisma.pago.findMany({
-      where: { requiereRevision: true, sesion: { mesa: { restauranteId } } },
+      where: { requiereRevision: true, revisionResueltaEn: null, sesion: { mesa: { restauranteId } } },
       select: {
         id: true,
         sesionId: true,
@@ -184,6 +186,29 @@ export class PaymentsService {
       fechaCobro: p.fechaCobro?.toISOString() ?? null,
       creadoEn: p.createdAt.toISOString(),
     }))
+  }
+
+  /**
+   * Registra que alguien atendió un pago marcado para revisión (OWNER o GERENTE: lo exige la ruta). No mueve plata ni toca
+   * el pago: guarda cuándo, quién y una nota opcional, y el pago sale de la lista. `requiereRevision` queda en true.
+   * 404 si el pago no es de ese restaurante (o no existe: no se distingue); 409 si ya estaba resuelto o no estaba marcado.
+   * El `updateMany` lleva las condiciones en el WHERE: de dos resoluciones simultáneas gana una y la otra recibe el 409.
+   */
+  async resolverRevisionDePago(pagoId: string, restauranteId: string, nota: string | undefined, usuario: UsuarioAutenticado) {
+    const pago = await this.prisma.pago.findFirst({
+      where: { id: pagoId, sesion: { mesa: { restauranteId } } },
+      select: { requiereRevision: true, revisionResueltaEn: true },
+    })
+    if (!pago) throw new NotFoundException('Pago no encontrado')
+    if (pago.revisionResueltaEn) throw new ConflictException(MENSAJE_REVISION_YA_RESUELTA)
+    if (!pago.requiereRevision) throw new ConflictException('Este pago no estaba marcado para revisión')
+
+    const { count } = await this.prisma.pago.updateMany({
+      where: { id: pagoId, requiereRevision: true, revisionResueltaEn: null },
+      data: { revisionResueltaEn: new Date(), revisionResueltaPorUsuarioId: usuario.id, revisionNota: nota?.trim() || null },
+    })
+    if (count === 0) throw new ConflictException(MENSAJE_REVISION_YA_RESUELTA)
+    return { ok: true }
   }
 
   async solicitarEfectivo(sesionId: string) {
