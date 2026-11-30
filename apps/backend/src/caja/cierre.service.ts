@@ -4,6 +4,7 @@ import { CAJA } from '../auth/roles-del-personal'
 import { AccesoService } from '../auth/supabase/acceso.service'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { METODOS_ARQUEO, MetodoArqueo } from '../common/caja.constant'
+import { ESTADO_PAGO_PENDIENTE, MP_PENDIENTE_RECIENTE_MS } from '../common/estado-pago.constant'
 import { runSerializableTransaction } from '../common/run-serializable-transaction'
 import { PrismaService } from '../prisma/prisma.service'
 import { metodosDelArqueoParaLaApi } from './arqueo-para-la-api'
@@ -117,16 +118,28 @@ export class CierreService {
     }
   }
 
-  /** Las mesas con una sesión activa, una vez cada una (con su sesión más antigua), de la más antigua a la más nueva. */
+  /**
+   * Las mesas con una sesión activa, una vez cada una (con su sesión más antigua), de la más antigua a la más nueva.
+   * `mercadoPagoPendiente`: alguna de sus sesiones activas tiene un pago de Mercado Pago pendiente de los últimos
+   * `MP_PENDIENTE_RECIENTE_MS`: puede haber un cobro en curso que se apruebe sin turno abierto.
+   */
   private async mesasAbiertas(restauranteId: string) {
+    const desde = new Date(Date.now() - MP_PENDIENTE_RECIENTE_MS)
     const sesiones = await this.prisma.sesionMesa.findMany({
       where: { mesa: { restauranteId }, estado: 'activa' },
-      select: { mesaId: true, iniciadaEn: true, mesa: { select: { numero: true } } },
+      select: {
+        mesaId: true,
+        iniciadaEn: true,
+        mesa: { select: { numero: true } },
+        pagos: { where: { metodo: 'mercadopago', estado: ESTADO_PAGO_PENDIENTE, createdAt: { gte: desde } }, select: { id: true }, take: 1 },
+      },
       orderBy: { iniciadaEn: 'asc' },
     })
-    const porMesa = new Map<string, { mesaId: string; mesaNumero: string; iniciadaEn: Date }>()
+    const porMesa = new Map<string, { mesaId: string; mesaNumero: string; iniciadaEn: Date; mercadoPagoPendiente: boolean }>()
     for (const s of sesiones) {
-      if (!porMesa.has(s.mesaId)) porMesa.set(s.mesaId, { mesaId: s.mesaId, mesaNumero: s.mesa.numero, iniciadaEn: s.iniciadaEn })
+      const mesa = porMesa.get(s.mesaId)
+      if (mesa) mesa.mercadoPagoPendiente ||= s.pagos.length > 0
+      else porMesa.set(s.mesaId, { mesaId: s.mesaId, mesaNumero: s.mesa.numero, iniciadaEn: s.iniciadaEn, mercadoPagoPendiente: s.pagos.length > 0 })
     }
     return [...porMesa.values()]
   }

@@ -186,10 +186,19 @@ export interface ArqueoDeCaja {
   metodos: FilaDeArqueo[]
 }
 
+// Una mesa que quedó con una sesión abierta al cerrar. `mercadoPagoPendiente`: tiene un pago de Mercado Pago pendiente de
+// los últimos 30 minutos (puede haber un cobro en curso que se apruebe sin turno abierto).
+export interface MesaAbiertaAlCerrar {
+  mesaId: string
+  mesaNumero: string
+  iniciadaEn: string
+  mercadoPagoPendiente: boolean
+}
+
 // Lo que el cierre avisa sin bloquear: las mesas que quedaron con una sesión abierta (una vez cada una). `null`: el turno
-// se cerró, pero no se pudieron leer (no se sabe si quedó alguna).
+// se cerró, pero no se pudieron leer (no se sabe si quedó alguna, ni si hay cobros de Mercado Pago en curso).
 export interface AvisosDelCierre {
-  mesasAbiertas: { mesaId: string; mesaNumero: string; iniciadaEn: string }[] | null
+  mesasAbiertas: MesaAbiertaAlCerrar[] | null
 }
 
 // La respuesta de POST /turnos/:id/cierre: el turno cerrado, el arqueo de cada caja (por nombre) y los avisos.

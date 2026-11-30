@@ -167,8 +167,8 @@ describe('Movimientos y cierre del turno contra Postgres (e2e)', () => {
     expect(turno.cerradoPorUsuarioId).toBe(jefe)
     expect(turno.cajas.map((c) => c.cerradoEn?.getTime())).toEqual([turno.cerradoEn?.getTime(), turno.cerradoEn?.getTime()])
     expect(res.body.avisos.mesasAbiertas).toEqual([
-      { mesaId: mesa1.id, mesaNumero: mesa1.numero, iniciadaEn: '2026-11-10T10:00:00.000Z' },
-      { mesaId: mesa2.id, mesaNumero: mesa2.numero, iniciadaEn: '2026-11-10T11:00:00.000Z' },
+      { mesaId: mesa1.id, mesaNumero: mesa1.numero, iniciadaEn: '2026-11-10T10:00:00.000Z', mercadoPagoPendiente: false },
+      { mesaId: mesa2.id, mesaNumero: mesa2.numero, iniciadaEn: '2026-11-10T11:00:00.000Z', mercadoPagoPendiente: false },
     ])
 
     const actual = await api.pedir('get', '/turnos/actual', { usuarioId: jefe, query: { restauranteId: rest } })
@@ -208,6 +208,47 @@ describe('Movimientos y cierre del turno contra Postgres (e2e)', () => {
       cerradoEn: antes.cerradoEn,
       cerradoPorUsuarioId: antes.cerradoPorUsuarioId,
     })
+  })
+
+  it('3a. mercadoPagoPendiente contra la base real: solo un pendiente de Mercado Pago de los últimos 30 minutos de una sesión activa', async () => {
+    const { rest, caja, turnoId } = await restauranteConTurno(0)
+    const jefe = await fx.usuario('JEFE_SALON', { restauranteId: rest })
+    const haceMin = (min: number) => new Date(Date.now() - min * 60_000)
+    const mesas = [] as { id: string; numero: string }[]
+    const casos: [Parameters<typeof fx.pago>[0]['metodo'], string, number, boolean][] = [
+      ['mercadopago', 'pendiente', 5, true],
+      ['mercadopago', 'pendiente', 31, false],
+      ['efectivo', 'pendiente', 5, false],
+      ['mercadopago', 'aprobado', 5, false],
+      ['mercadopago', 'cancelado', 5, false],
+    ]
+    for (const [metodo, estado, minutos] of casos) {
+      const mesa = await fx.mesa(rest)
+      mesas.push(mesa)
+      const sesionId = await fx.sesion(mesa.id, { iniciadaEn: haceMin(120) })
+      await fx.pago({ sesionId, turnoCajaId: null, metodo, estado, monto: 100, createdAt: haceMin(minutos) })
+    }
+    // Una mesa de otro restaurante con un pendiente reciente no entra en la lista de este.
+    const ajena = await fx.mesa(await fx.restaurante(marcaId))
+    await fx.pago({ sesionId: await fx.sesion(ajena.id), turnoCajaId: null, metodo: 'mercadopago', estado: 'pendiente', monto: 100, createdAt: haceMin(1) })
+    // Una mesa con dos sesiones activas, solo la segunda con el pendiente: queda marcada, y una sola vez.
+    const doble = await fx.mesa(rest)
+    await fx.sesion(doble.id, { iniciadaEn: haceMin(200) })
+    await fx.pago({ sesionId: await fx.sesion(doble.id, { iniciadaEn: haceMin(100) }), turnoCajaId: null, metodo: 'mercadopago', estado: 'pendiente', monto: 100, createdAt: haceMin(2) })
+
+    const res = await cerrar(jefe, turnoId, [{ cajaId: caja, declarado: declarado(0) }])
+
+    expect(res.status).toBe(200)
+    const porMesa = Object.fromEntries(res.body.avisos.mesasAbiertas.map((m: { mesaId: string; mercadoPagoPendiente: boolean }) => [m.mesaId, m.mercadoPagoPendiente]))
+    expect(porMesa).toEqual({
+      [mesas[0].id]: true,
+      [mesas[1].id]: false,
+      [mesas[2].id]: false,
+      [mesas[3].id]: false,
+      [mesas[4].id]: false,
+      [doble.id]: true,
+    })
+    expect(res.body.avisos.mesasAbiertas).toHaveLength(6)
   })
 
   it('3b. si falla la lectura de las mesas abiertas, de después del commit, el cierre sale 200 con avisos null, queda cerrado y un segundo cierre da 409', async () => {

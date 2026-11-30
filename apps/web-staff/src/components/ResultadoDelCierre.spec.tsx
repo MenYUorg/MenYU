@@ -40,8 +40,8 @@ const RESULTADO: Resultado = {
     },
   ],
   mesasAbiertas: [
-    { mesaId: 'm7', mesaNumero: '7', iniciadaEn: new Date(2026, 10, 18, 21, 5).toISOString() },
-    { mesaId: 'm2', mesaNumero: '2', iniciadaEn: new Date(2026, 10, 18, 22, 40).toISOString() },
+    { mesaId: 'm7', mesaNumero: '7', iniciadaEn: new Date(2026, 10, 18, 21, 5).toISOString(), mercadoPagoPendiente: false },
+    { mesaId: 'm2', mesaNumero: '2', iniciadaEn: new Date(2026, 10, 18, 22, 40).toISOString(), mercadoPagoPendiente: false },
   ],
 }
 
@@ -101,6 +101,17 @@ describe('ResultadoDelCierre', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Quedaron mesas abiertas. Sin un turno abierto no se pueden cobrar hasta que se abra uno nuevo.')
     const mesas = within(screen.getByRole('list', { name: 'Mesas que quedaron abiertas' })).getAllByRole('listitem').map((m) => m.textContent)
     expect(mesas).toEqual(['Mesa 7 · desde 18/11 21:05', 'Mesa 2 · desde 18/11 22:40'])
+  })
+
+  it('la mesa con un cobro de Mercado Pago pendiente lo dice; las demás no', async () => {
+    const [m7, m2] = RESULTADO.mesasAbiertas ?? []
+    await montar({ ...RESULTADO, mesasAbiertas: [{ ...m7, mercadoPagoPendiente: true }, m2] })
+
+    const mesas = within(screen.getByRole('list', { name: 'Mesas que quedaron abiertas' })).getAllByRole('listitem').map((m) => m.textContent)
+    expect(mesas).toEqual([
+      'Mesa 7 · desde 18/11 21:05 · puede haber un cobro de Mercado Pago en curso',
+      'Mesa 2 · desde 18/11 22:40',
+    ])
   })
 
   it('sin mesas abiertas no avisa nada', async () => {
