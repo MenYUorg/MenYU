@@ -29,7 +29,7 @@ function createTxMock() {
     // La edición escribe la sesión (si sigue activa) y mira los cobros aprobados dentro de su transacción (B-15)
     sesionMesa: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     pago: { count: jest.fn().mockResolvedValue(0) },
-    pedidoItem: { update: jest.fn() },
+    pedidoItem: { update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     pedido: { update: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ estado: 'pendiente', items: [] }) },
     pedidoEdicion: { create: jest.fn() },
     $queryRaw: jest.fn(),

@@ -32,6 +32,7 @@ function crearSocket(auth: Record<string, unknown> = { token: TOKEN }, id = 's1'
     handshake: { auth },
     data: {},
     salas,
+    rooms: salas, // las salas del socket, como `Socket.rooms`
     join: jest.fn((sala: string | string[]) => [sala].flat().forEach((s) => salas.add(s))),
     leave: jest.fn((sala: string) => salas.delete(sala)),
     emit: jest.fn(),
@@ -251,6 +252,49 @@ describe('MenyuGateway', () => {
       expect(socket.join).not.toHaveBeenCalled()
       expect(logs.warn).toHaveBeenCalledWith(expect.stringContaining('session:join'))
     })
+
+    // B-34 de docs/calidad/revision-bugs: sin token, cada join sumaba otra sala `menu:` sin salir de las anteriores y sin
+    // tope: un cliente sin autenticar podía hacer crecer la memoria del servidor mientras durara la conexión.
+    it('un socket sin sesión está en UNA sola sala de carta: al entrar a otra sale de la anterior', () => {
+      const socket = crearSocket({})
+
+      gateway.unirseALaSesion({ restauranteId: R1 }, socket)
+      gateway.unirseALaSesion({ restauranteId: R2 }, socket)
+      gateway.unirseALaSesion({ restauranteId: R1 }, socket)
+
+      expect([...socket.salas]).toEqual([`menu:${R1}`])
+    })
+
+    it('salir de la carta anterior no toca las demás salas del socket', () => {
+      const socket = crearSocket({})
+      socket.salas.add('s1') // la sala propia de cada socket
+      gateway.unirseALaSesion({ restauranteId: R1 }, socket)
+
+      gateway.unirseALaSesion({ restauranteId: R2 }, socket)
+
+      expect([...socket.salas].sort()).toEqual(['s1', `menu:${R2}`].sort())
+    })
+
+    // B-34: cada join rechazado escribía un warn: en bucle inundaba los logs
+    it('los rechazos de un mismo socket se registran hasta un tope y después se avisa una sola vez', () => {
+      const socket = crearSocket({})
+
+      for (let i = 0; i < 50; i++) gateway.unirseALaSesion({}, socket)
+
+      const rechazos = logs.warn.mock.calls.filter(([m]) => String(m).includes('join rechazado'))
+      expect(rechazos.length).toBeLessThanOrEqual(6)
+      expect(logs.warn.mock.calls.filter(([m]) => String(m).includes('no se registran más'))).toHaveLength(1)
+    })
+
+    it('el tope es por socket: otro socket vuelve a registrar sus rechazos', () => {
+      const uno = crearSocket({}, 'uno')
+      for (let i = 0; i < 50; i++) gateway.unirseALaSesion({}, uno)
+      logs.warn.mockClear()
+
+      gateway.unirseALaSesion({}, crearSocket({}, 'otro'))
+
+      expect(logs.warn).toHaveBeenCalledWith(expect.stringContaining('join rechazado'))
+    })
   })
 
   describe('ruteo de cada evento', () => {
@@ -260,7 +304,11 @@ describe('MenyuGateway', () => {
     const cobro = { sesionId: 'ses-1', mesaId: 'm-1', mesaNumero: '4' }
 
     it.each([
-      ['order:new', (g: MenyuGateway) => g.emitOrderNew(R1, pedido), [`salon:${R1}`, `cocina:${R1}`], pedido],
+      // B-33: la mesa del pedido también se entera (otro comensal que mira "Mis pedidos" no lo veía hasta recargar)
+      ['order:new', (g: MenyuGateway) => g.emitOrderNew(R1, pedido), [`salon:${R1}`, `cocina:${R1}`, 'sesion:ses-1'], pedido],
+      // B-32: otro mozo atendió el llamado; B-27: se abrió una mesa. Van solo al salón
+      ['waiter:attended', (g: MenyuGateway) => g.emitLlamadoAtendido(R1, { llamadoId: 'll-1', sesionId: 'ses-1' }), `salon:${R1}`, { llamadoId: 'll-1', sesionId: 'ses-1' }],
+      ['sesion:abierta', (g: MenyuGateway) => g.emitSesionAbierta(R1, { sesionId: 'ses-1', mesaId: 'm-1' }), `salon:${R1}`, { sesionId: 'ses-1', mesaId: 'm-1' }],
       ['order:edited', (g: MenyuGateway) => g.emitOrderEdited(R1, pedido), [`salon:${R1}`, `cocina:${R1}`], pedido],
       ['order:updated', (g: MenyuGateway) => g.emitOrderUpdated(R1, pedido), [`salon:${R1}`, `cocina:${R1}`, 'sesion:ses-1'], pedido],
       // B-18: el comensal se entera de que le editaron un pedido, y solo él (la sala de su mesa, no el personal)
@@ -283,6 +331,12 @@ describe('MenyuGateway', () => {
       ['con sesionId null (pedido del mozo sin sesión)', { id: 'ped-1', sesionId: null }],
     ])('order:updated %s va solo al personal', (_caso, pedidoSinSesion) => {
       gateway.emitOrderUpdated(R1, pedidoSinSesion as { sesionId?: string | null })
+
+      expect(hacia).toHaveBeenCalledWith([`salon:${R1}`, `cocina:${R1}`])
+    })
+
+    it('order:new de un pedido sin sesión va solo al personal', () => {
+      gateway.emitOrderNew(R1, { id: 'ped-1' })
 
       expect(hacia).toHaveBeenCalledWith([`salon:${R1}`, `cocina:${R1}`])
     })

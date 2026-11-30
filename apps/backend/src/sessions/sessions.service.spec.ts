@@ -67,6 +67,7 @@ const mockJwt = {
 const mockGateway = {
   emitSesionCerrada: jest.fn(),
   emitSesionCobrada: jest.fn(),
+  emitSesionAbierta: jest.fn(),
 }
 
 const mockDivision = {
@@ -527,6 +528,53 @@ describe('SessionsService', () => {
 
         // Act / Assert
         await expect(service.openStaff({ mesaId: 'mesa-1' }, CUENTAS.MOZO)).rejects.toThrow(ConflictException)
+      })
+    })
+
+    // B-27 de docs/calidad/revision-bugs: las pantallas de mesas del salón no se enteraban de que una mesa se abría.
+    describe('avisa al salón que se abrió una mesa (B-27)', () => {
+      beforeEach(() => {
+        mockPrisma.mesa.findFirst.mockResolvedValue(MESA_ABIERTA)
+        mockPrisma.sesionMesaCliente.count.mockResolvedValue(1)
+        mockPrisma.sesionMesaCliente.findUnique.mockResolvedValue(null)
+      })
+
+      it('cuando se crea la sesión', async () => {
+        mockPrisma.sesionMesa.findFirst.mockResolvedValue(null)
+        mockPrisma.$transaction.mockResolvedValueOnce([{ id: 'sesion-nueva' }, {}])
+
+        await service.open({ tableCode: 'qr-abc' })
+
+        expect(mockGateway.emitSesionAbierta).toHaveBeenCalledWith('rest-1', { sesionId: 'sesion-nueva', mesaId: 'mesa-1' })
+      })
+
+      it('no cuando alguien se suma a una sesión que ya estaba abierta', async () => {
+        mockPrisma.sesionMesa.findFirst.mockResolvedValue(SESION_ACTIVA)
+
+        await service.open({ tableCode: 'qr-abc' })
+
+        expect(mockGateway.emitSesionAbierta).not.toHaveBeenCalled()
+      })
+
+      it('no cuando otra persona la abrió un instante antes (ya avisó quien ganó)', async () => {
+        mockPrisma.sesionMesa.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(SESION_ACTIVA)
+        mockPrisma.$transaction.mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError('único', { code: 'P2002', clientVersion: 'test', meta: { modelName: 'SesionMesa', target: ['mesa_id'] } }),
+        )
+
+        await service.open({ tableCode: 'qr-abc' })
+
+        expect(mockGateway.emitSesionAbierta).not.toHaveBeenCalled()
+      })
+
+      it('cuando la abre el personal (openStaff)', async () => {
+        mockPrisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', numero: '1', restauranteId: MUNDO.REST_1, activo: true })
+        mockPrisma.sesionMesa.findFirst.mockResolvedValue(null)
+        mockPrisma.$transaction.mockResolvedValueOnce([{ id: 'sesion-del-mozo' }, {}])
+
+        await service.openStaff({ mesaId: 'mesa-1' }, CUENTAS.MOZO)
+
+        expect(mockGateway.emitSesionAbierta).toHaveBeenCalledWith(MUNDO.REST_1, { sesionId: 'sesion-del-mozo', mesaId: 'mesa-1' })
       })
     })
 

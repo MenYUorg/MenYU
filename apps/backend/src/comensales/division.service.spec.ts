@@ -413,3 +413,37 @@ describe('DivisionService.obtenerSaldo', () => {
     expect(resultado).toEqual({ totalSesion: 1000, totalCobrado: 1000, saldoPendiente: 0 })
   })
 })
+
+// B-28: la app del comensal pregunta al reconectar si su mesa sigue abierta
+describe('DivisionService.estadoDeLaSesion', () => {
+  let service: DivisionService
+
+  beforeEach(async () => {
+    const module = await Test.createTestingModule({
+      providers: [
+        DivisionService,
+        { provide: PrismaService, useValue: mockPrisma },
+        { provide: ComensalesService, useValue: mockComensales },
+      ],
+    }).compile()
+    service = module.get(DivisionService)
+    jest.clearAllMocks()
+  })
+
+  it.each([
+    ['activa', true],
+    ['cerrada', false],
+  ])('una sesión "%s" responde activa: %s', async (estado, activa) => {
+    mockPrisma.sesionMesa.findUnique.mockResolvedValue({ estado })
+
+    await expect(service.estadoDeLaSesion('sesion-1')).resolves.toEqual({ activa })
+
+    expect(mockPrisma.sesionMesa.findUnique).toHaveBeenCalledWith({ where: { id: 'sesion-1' }, select: { estado: true } })
+  })
+
+  it('sesión inexistente → NotFoundException', async () => {
+    mockPrisma.sesionMesa.findUnique.mockResolvedValue(null)
+
+    await expect(service.estadoDeLaSesion('sesion-x')).rejects.toThrow(NotFoundException)
+  })
+})

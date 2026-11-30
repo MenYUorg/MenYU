@@ -121,6 +121,15 @@ export class DivisionService {
     }
   }
 
+  // La app del comensal lo pregunta al conectar: si la mesa se cerró mientras no escuchaba, el aviso no le va a llegar (B-28).
+  async estadoDeLaSesion(sesionId: string): Promise<{ activa: boolean }> {
+    const sesion = await this.prisma.sesionMesa.findUnique({ where: { id: sesionId }, select: { estado: true } })
+    if (!sesion) {
+      throw new NotFoundException('Sesión no encontrada')
+    }
+    return { activa: sesion.estado === 'activa' }
+  }
+
   async obtenerSaldo(sesionId: string): Promise<{
     totalSesion: number
     totalCobrado: number

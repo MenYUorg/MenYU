@@ -161,6 +161,7 @@ export class SessionsService {
         }),
       ])
 
+      this.gateway.emitSesionAbierta(mesa.restauranteId, { sesionId: sesion.id, mesaId: mesa.id })
       return {
         sesionId: sesion.id,
         mesaId: mesa.id,
@@ -238,6 +239,7 @@ export class SessionsService {
         ])
         sesionId = sesion.id
         esAnfitrion = true
+        this.gateway.emitSesionAbierta(mesa.restauranteId, { sesionId, mesaId: mesa.id })
       } catch (err) {
         // Otra persona abrió esta misma mesa un instante antes: lo impide el índice único parcial
         // `sesion_mesa_mesa_id_activa_key`. Este escaneo pasa a ser el de un segundo cliente y entra con las mismas reglas
