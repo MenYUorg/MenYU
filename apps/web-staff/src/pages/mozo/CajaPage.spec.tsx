@@ -651,7 +651,9 @@ describe('CajaPage', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Reasignar mesas' }))
 
-      expect(screen.getByRole('status')).toHaveTextContent('Cargando las mesas y los mozos…')
+      // Acotado a su sección: los movimientos del turno se cargan aparte y su status puede seguir en pantalla.
+      const mesasPorMozo = screen.getByRole('region', { name: 'Mesas por mozo' })
+      expect(within(mesasPorMozo).getByRole('status')).toHaveTextContent('Cargando las mesas y los mozos…')
       expect(screen.queryByRole('button', { name: 'Reasignar mesas' })).not.toBeInTheDocument()
       await act(async () => { preparacion.resolver(PREPARACION) })
       expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument()

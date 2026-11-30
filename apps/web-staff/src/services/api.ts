@@ -213,6 +213,8 @@ export interface SesionActivaRico {
     items: {
       id: string
       cantidad: number
+      /** La que corrigió el mozo (0 si anuló el plato); null si no la tocó. Se cobra `cantidadEditada ?? cantidad`. */
+      cantidadEditada?: number | null
       precioUnitario: number
       itemNombre: string
       modificaciones: { ingredienteNombre: string; tipo: string }[]

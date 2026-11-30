@@ -142,6 +142,14 @@ export class MenyuGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     this.server.to(salas).emit('order:updated', pedido)
   }
 
+  /**
+   * Solo a la mesa del pedido, no al personal: para avisarle al comensal que le editaron el pedido (cantidades o anulación) sin
+   * que el personal reciba el mismo cambio dos veces. El pedido va SIN `ediciones` (la justificación y el editor son del personal).
+   */
+  emitOrderUpdatedToSesion(sesionId: string, pedido: unknown) {
+    this.server.to(SALA.sesion(sesionId)).emit('order:updated', pedido)
+  }
+
   emitOrderEdited(restauranteId: string, pedido: unknown) {
     this.server.to([SALA.salon(restauranteId), SALA.cocina(restauranteId)]).emit('order:edited', pedido)
   }

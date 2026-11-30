@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { AccesoService } from '../auth/supabase/acceso.service'
@@ -10,7 +10,7 @@ import { PedidosService } from './pedidos.service'
 // Validaciones de los pedidos (del comensal y del personal), el avance de estado, la edición y su historial, con
 // las membresías de CUENTAS. Los precios con descuento están en pedidos.service.spec.
 const prisma = {
-  pedido: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
+  pedido: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
   pedidoEdicion: { findMany: jest.fn() },
   comanda: { findMany: jest.fn() },
   sesionMesa: { findUnique: jest.fn() },
@@ -19,7 +19,7 @@ const prisma = {
 }
 const REST = MUNDO.REST_1
 const jwt = { verify: jest.fn() }
-const gateway = { emitOrderNew: jest.fn(), emitOrderUpdated: jest.fn(), emitOrderEdited: jest.fn() }
+const gateway = { emitOrderNew: jest.fn(), emitOrderUpdated: jest.fn(), emitOrderEdited: jest.fn(), emitOrderUpdatedToSesion: jest.fn() }
 
 const ITEM = { id: 'item-1', restauranteId: 'rest-1', precioBase: new Prisma.Decimal('1500.00'), precioDescuento: null }
 const ingrediente = (extra: object = {}) => ({
@@ -28,6 +28,7 @@ const ingrediente = (extra: object = {}) => ({
   esAgregable: true,
   esRemovible: true,
   precioExtra: new Prisma.Decimal('100.00'),
+  cantidadMax: 3,
   ...extra,
 })
 const DTO = (mods?: { itemIngredienteId: string; accion: 'AGREGAR' | 'QUITAR'; cantidad: number }[]) => ({
@@ -38,7 +39,10 @@ const DTO = (mods?: { itemIngredienteId: string; accion: 'AGREGAR' | 'QUITAR'; c
 
 function crearTx() {
   return {
-    sesionMesa: { findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }) },
+    // `updateMany`: el pedido toma la sesión (solo si sigue activa) dentro de su transacción; `pago.count`: la edición mira
+    // los cobros ahí adentro (B-15)
+    sesionMesa: { findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    pago: { count: jest.fn().mockResolvedValue(0) },
     itemMenu: { findFirst: jest.fn().mockResolvedValue(ITEM) },
     itemIngrediente: { findUnique: jest.fn().mockResolvedValue(ingrediente()) },
     pedido: { create: jest.fn().mockResolvedValue({ id: 'ped-1' }), update: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ estado: 'pendiente', items: [] }) },
@@ -128,7 +132,8 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
       await expect(service.confirmar('Bearer x', DTO())).rejects.toThrow(
         new NotFoundException('Ítem item-1 no encontrado en este restaurante'),
       )
-      expect(tx.itemMenu.findFirst).toHaveBeenCalledWith({ where: { id: 'item-1', restauranteId: 'rest-1' } })
+      // Solo lo disponible, como la carta pública (B-13)
+      expect(tx.itemMenu.findFirst).toHaveBeenCalledWith({ where: { id: 'item-1', restauranteId: 'rest-1', disponible: true } })
     })
 
     it.each([
@@ -246,7 +251,7 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
       prisma.pedido.findUnique.mockResolvedValue({ id: 'ped-1', estado: 'pendiente', mesa: { restauranteId: REST } })
 
       await expect(service.actualizarEstado('ped-1', { estado: 'en_preparacion' }, cuenta)).rejects.toThrow(ForbiddenException)
-      expect(prisma.pedido.update).not.toHaveBeenCalled()
+      expect(prisma.pedido.updateMany).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -255,14 +260,16 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
     ])('de %s pasa a %s, lo guarda y lo avisa al restaurante', async (desde, hacia) => {
       // Arrange
       prisma.pedido.findUnique.mockResolvedValue({ id: 'ped-1', estado: desde, mesa: { restauranteId: REST } })
-      prisma.pedido.update.mockResolvedValue({ id: 'ped-1', estado: hacia })
+      prisma.pedido.updateMany.mockResolvedValue({ count: 1 })
+      prisma.pedido.findUniqueOrThrow.mockResolvedValue({ id: 'ped-1', estado: hacia })
 
       // Act
       const actualizado = await service.actualizarEstado('ped-1', { estado: hacia }, COCINA)
 
       // Assert
       expect(actualizado).toEqual({ id: 'ped-1', estado: hacia })
-      expect(prisma.pedido.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'ped-1' }, data: { estado: hacia } }))
+      // Solo cambia si el pedido sigue en el estado que se leyó (B-15)
+      expect(prisma.pedido.updateMany).toHaveBeenCalledWith({ where: { id: 'ped-1', estado: desde }, data: { estado: hacia } })
       expect(gateway.emitOrderUpdated).toHaveBeenCalledWith(REST, { id: 'ped-1', estado: hacia })
     })
 
@@ -276,7 +283,18 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
       await expect(service.actualizarEstado('ped-1', { estado: hacia }, COCINA)).rejects.toThrow(
         new BadRequestException(`Transición inválida: ${desde} → ${hacia}`),
       )
-      expect(prisma.pedido.update).not.toHaveBeenCalled()
+      expect(prisma.pedido.updateMany).not.toHaveBeenCalled()
+      expect(gateway.emitOrderUpdated).not.toHaveBeenCalled()
+    })
+
+    // B-15: la cocina lo pasa a preparación mientras el mozo lo anula (o dos clics a la vez). Antes, el segundo `update` lo
+    // pisaba: el pedido anulado volvía a la cocina sin ningún ítem vigente, y el evento salía dos veces.
+    it('si el pedido cambió de estado entre la lectura y el cambio, responde 409, no lo pisa y no avisa', async () => {
+      prisma.pedido.findUnique.mockResolvedValue({ id: 'ped-1', estado: 'pendiente', mesa: { restauranteId: REST } })
+      prisma.pedido.updateMany.mockResolvedValue({ count: 0 }) // otro ya lo había cambiado
+
+      await expect(service.actualizarEstado('ped-1', { estado: 'en_preparacion' }, COCINA)).rejects.toThrow(ConflictException)
+      expect(prisma.pedido.findUniqueOrThrow).not.toHaveBeenCalled()
       expect(gateway.emitOrderUpdated).not.toHaveBeenCalled()
     })
 
@@ -442,7 +460,7 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
         await expect(service.actualizarEstado('ped-1', { estado: 'en_preparacion', comandaId: 'c-barra' }, CUENTAS.COCINA)).rejects.toThrow(
           new BadRequestException('La comanda solo se indica al marcar el pedido como listo'),
         )
-        expect(prisma.pedido.update).not.toHaveBeenCalled()
+        expect(prisma.pedido.updateMany).not.toHaveBeenCalled()
       })
 
       it.each([
@@ -620,7 +638,10 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
         expect(tx.pedido.update).toHaveBeenCalledWith({ where: { id: 'ped-1' }, data: { estado: 'listo' } })
         expect(gateway.emitOrderEdited).toHaveBeenCalledWith(REST, resultado)
         expect(gateway.emitOrderUpdated).toHaveBeenCalledTimes(1)
-        expect(gateway.emitOrderUpdated).toHaveBeenCalledWith(REST, resultado)
+        // Sin las ediciones: ahí van la justificación y el editor, que son del personal (B-18). La mesa la cubre este mismo aviso.
+        const { ediciones: _soloDelPersonal, ...sinEdiciones } = resultado
+        expect(gateway.emitOrderUpdated).toHaveBeenCalledWith(REST, sinEdiciones)
+        expect(gateway.emitOrderUpdatedToSesion).not.toHaveBeenCalled()
       })
 
       it('si queda algo vigente pendiente, el pedido sigue en preparación y no se avisa como actualizado', async () => {

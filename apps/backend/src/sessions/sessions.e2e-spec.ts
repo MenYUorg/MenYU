@@ -337,4 +337,56 @@ describe('POST /api/sessions/open (e2e)', () => {
       await prisma.marca.deleteMany({ where: { id: marca.id } })
     }
   })
+
+  // ── Escaneos simultáneos de una mesa libre (B-07 de docs/calidad/revision-bugs) ──────────────────────────────
+  // Antes, `open` buscaba la sesión activa y después la creaba, sin nada que impidiera dos: dos personas de la misma mesa que
+  // escanean el QR a la vez dejaban dos sesiones activas, cada una con sus pedidos, y al cobrar o cerrar una la mesa
+  // quedaba libre con la otra abierta. Ahora lo impide un índice único parcial y el que pierde se suma a la que ganó.
+
+  describe('escaneos simultáneos de una mesa libre', () => {
+    const abrir = (cuerpo: object) => request(app.getHttpServer()).post('/api/sessions/open').send(cuerpo)
+
+    it('dos escaneos a la vez dejan una sola sesión activa y los dos entran a ella', async () => {
+      // Varias mesas: la carrera depende de cómo se entrelacen las dos aperturas, y una sola no siempre la dispara.
+      for (let ronda = 0; ronda < 6; ronda++) {
+        const { mesa } = await seedMesa(prisma)
+
+        const [a, b] = await Promise.all([abrir({ tableCode: mesa.qrToken }), abrir({ tableCode: mesa.qrToken })])
+
+        expect([a.status, b.status]).toEqual([200, 200])
+        expect(a.body.sesionId).toBe(b.body.sesionId)
+        expect(await prisma.sesionMesa.count({ where: { mesaId: mesa.id, estado: 'activa' } })).toBe(1)
+        // Uno es el anfitrión; el otro se sumó
+        expect([a.body.esAnfitrion, b.body.esAnfitrion].filter(Boolean)).toHaveLength(1)
+        expect(await prisma.sesionMesaCliente.count({ where: { sesionId: a.body.sesionId } })).toBe(2)
+      }
+    })
+
+    it('en modo seguro, el que pierde la carrera es un segundo cliente: sin el código no entra', async () => {
+      const { mesa } = await seedMesa(prisma, { modoSesion: 'seguro' })
+
+      const [a, b] = await Promise.all([abrir({ tableCode: mesa.qrToken }), abrir({ tableCode: mesa.qrToken })])
+
+      // Nunca dos sesiones, y quien no es el anfitrión recibe lo mismo que si hubiera llegado después
+      expect(await prisma.sesionMesa.count({ where: { mesaId: mesa.id, estado: 'activa' } })).toBe(1)
+      expect([a.status, b.status].sort()).toEqual([200, 403])
+    })
+
+    it('el índice no deja crear una segunda sesión activa en la misma mesa, pero sí una nueva después de cerrar la anterior', async () => {
+      const { mesa } = await seedMesa(prisma)
+      const primera = await prisma.sesionMesa.create({ data: { mesaId: mesa.id, codigoSesion: '001' } })
+
+      await expect(prisma.sesionMesa.create({ data: { mesaId: mesa.id, codigoSesion: '002' } })).rejects.toMatchObject({
+        code: 'P2002',
+      })
+      // Una cerrada no cuenta: la mesa se vuelve a usar
+      await prisma.sesionMesa.update({ where: { id: primera.id }, data: { estado: 'cerrada', cerradaEn: new Date() } })
+      await expect(prisma.sesionMesa.create({ data: { mesaId: mesa.id, codigoSesion: '003' } })).resolves.toBeDefined()
+      // Y otra mesa no se ve afectada
+      const otra = await prisma.mesa.create({
+        data: { numero: '2', qrToken: `${E2E_MARCADOR}qr2-${Date.now()}`, pin: '0002', restauranteId: mesa.restauranteId },
+      })
+      await expect(prisma.sesionMesa.create({ data: { mesaId: otra.id, codigoSesion: '004' } })).resolves.toBeDefined()
+    })
+  })
 })

@@ -9,6 +9,7 @@ import {
   IsUrl,
   Min,
 } from 'class-validator'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 export class CreateItemDto {
   @ApiProperty({ example: 'uuid-del-restaurante' })
@@ -21,7 +22,8 @@ export class CreateItemDto {
   nombre!: string
 
   @ApiProperty({ example: 1500.00 })
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   precioBase!: number
 

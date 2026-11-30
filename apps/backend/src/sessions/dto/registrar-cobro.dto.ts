@@ -1,5 +1,6 @@
 import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator'
 import { MAX_MONTO } from '../../caja/dto/abrir-turno.dto'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 export const METODOS_PAGO_STAFF = ['efectivo', 'debito', 'credito', 'transferencia', 'mercadopago'] as const
 
@@ -33,7 +34,8 @@ export class RegistrarCobroDto {
 
   // Aparte del monto: no cambia el total de la sesión (#358). Un null cuenta como 0.
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   @Max(MAX_MONTO)
   propina?: number | null

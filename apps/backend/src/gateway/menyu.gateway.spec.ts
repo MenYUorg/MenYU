@@ -263,6 +263,8 @@ describe('MenyuGateway', () => {
       ['order:new', (g: MenyuGateway) => g.emitOrderNew(R1, pedido), [`salon:${R1}`, `cocina:${R1}`], pedido],
       ['order:edited', (g: MenyuGateway) => g.emitOrderEdited(R1, pedido), [`salon:${R1}`, `cocina:${R1}`], pedido],
       ['order:updated', (g: MenyuGateway) => g.emitOrderUpdated(R1, pedido), [`salon:${R1}`, `cocina:${R1}`, 'sesion:ses-1'], pedido],
+      // B-18: el comensal se entera de que le editaron un pedido, y solo él (la sala de su mesa, no el personal)
+      ['order:updated', (g: MenyuGateway) => g.emitOrderUpdatedToSesion('ses-1', pedido), 'sesion:ses-1', pedido],
       ['waiter:called', (g: MenyuGateway) => g.emitMozoCalled(R1, llamado), `salon:${R1}`, llamado],
       ['sesion:quierePagar', (g: MenyuGateway) => g.emitQuierePagar(R1, quierePagar), `salon:${R1}`, quierePagar],
       ['sesion:cobrada', (g: MenyuGateway) => g.emitSesionCobrada(R1, cobro), [`salon:${R1}`, 'sesion:ses-1'], cobro],

@@ -30,7 +30,8 @@ const ITEM_CON_INGREDIENTE = {
   id: 'item-2',
   precioBase: 2000,
   restauranteId: 'rest-1',
-  ingredientes: [{ id: 'ii-queso', precioExtra: 150 }],
+  // Un queso que se puede quitar y agregar (hasta 3 unidades), como los de la carta.
+  ingredientes: [{ id: 'ii-queso', precioExtra: 150, esAgregable: true, esRemovible: true, cantidadMax: 3 }],
 }
 
 const PEDIDO_CREADO = { id: 'pedido-1', items: [], mesa: { numero: 5 } }
@@ -39,7 +40,7 @@ describe('OrdersService', () => {
   let service: OrdersService
 
   const mockPrisma = {
-    sesionMesa: { findUnique: jest.fn() },
+    sesionMesa: { findUnique: jest.fn(), updateMany: jest.fn() },
     itemMenu: { findMany: jest.fn() },
     pedido: { create: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
@@ -64,6 +65,8 @@ describe('OrdersService', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     mockPrisma.$transaction.mockImplementation((fn: any) => fn(mockPrisma))
     mockPrisma.pedido.create.mockResolvedValue(PEDIDO_CREADO)
+    // El pedido toma la fila de la sesión dentro de su transacción: una sesión activa se actualiza (count 1).
+    mockPrisma.sesionMesa.updateMany.mockResolvedValue({ count: 1 })
   })
 
   // ── create — autenticación ────────────────────────────────────────────────
@@ -167,6 +170,153 @@ describe('OrdersService', () => {
     })
   })
 
+  // ── create — platos no disponibles (B-13 de docs/calidad/revision-bugs) ─────
+
+  describe('create — platos no disponibles', () => {
+    it('solo se pide lo que está disponible: la consulta filtra por `disponible`, como la carta pública', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.itemMenu.findMany.mockResolvedValue([ITEM_SIMPLE])
+
+      await service.create('Bearer valid.token', {
+        items: [{ itemMenuId: 'item-1', cantidad: 1, modificaciones: [] }],
+      })
+
+      expect(mockPrisma.itemMenu.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: ['item-1'] }, restauranteId: 'rest-1', disponible: true } }),
+      )
+    })
+
+    // Un carrito guardado en el navegador antes de que el local diera de baja un plato: sin nombre, la persona no sabe cuál
+    // sacar y cada reintento falla igual.
+    it('el 404 nombra el plato dado de baja, para que se saque del carrito', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.itemMenu.findMany
+        .mockResolvedValueOnce([]) // los disponibles
+        .mockResolvedValueOnce([{ nombre: 'Hamburguesa' }]) // los que existen pero están dados de baja
+
+      const promesa = service.create('Bearer valid.token', { items: [{ itemMenuId: 'item-1', cantidad: 1, modificaciones: [] }] })
+
+      await expect(promesa).rejects.toThrow(new NotFoundException('El plato «Hamburguesa» ya no está disponible: sacalo del carrito para seguir'))
+    })
+
+    it('si no existe en el restaurante (no es uno dado de baja), el mensaje es el general', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.itemMenu.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([])
+
+      const promesa = service.create('Bearer valid.token', { items: [{ itemMenuId: 'item-de-otro-restaurante', cantidad: 1, modificaciones: [] }] })
+
+      await expect(promesa).rejects.toThrow(new NotFoundException('Uno o más ítems no están disponibles en este restaurante'))
+    })
+
+    it('un plato dado de baja (la consulta no lo devuelve) → 404 y no se crea el pedido', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.itemMenu.findMany.mockResolvedValue([])
+
+      await expect(
+        service.create('Bearer valid.token', { items: [{ itemMenuId: 'item-1', cantidad: 1, modificaciones: [] }] }),
+      ).rejects.toThrow(NotFoundException)
+      expect(mockPrisma.pedido.create).not.toHaveBeenCalled()
+      expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
+    })
+  })
+
+  // ── create — modificaciones de ingredientes (B-14) ───────────────────────
+
+  describe('create — validación de las modificaciones', () => {
+    type Mod = { itemIngredienteId: string; accion: 'agregar' | 'quitar'; cantidad: number }
+
+    async function pedirConModificaciones(modificaciones: Mod[], item: object = ITEM_CON_INGREDIENTE) {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.itemMenu.findMany.mockResolvedValue([item])
+      return service.create('Bearer valid.token', { items: [{ itemMenuId: (item as { id: string }).id, cantidad: 1, modificaciones }] })
+    }
+
+    it.each<[string, Mod[], object | undefined]>([
+      ['un ingrediente que no es de ese plato (de otro plato o inexistente)', [{ itemIngredienteId: 'ii-de-otro-plato', accion: 'agregar', cantidad: 1 }], undefined],
+      ['agregar un ingrediente que no es agregable', [{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 1 }], { ...ITEM_CON_INGREDIENTE, ingredientes: [{ ...ITEM_CON_INGREDIENTE.ingredientes[0], esAgregable: false }] }],
+      ['quitar un ingrediente que no es removible', [{ itemIngredienteId: 'ii-queso', accion: 'quitar', cantidad: 1 }], { ...ITEM_CON_INGREDIENTE, ingredientes: [{ ...ITEM_CON_INGREDIENTE.ingredientes[0], esRemovible: false }] }],
+      ['agregar más unidades que el máximo del ingrediente (3)', [{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 4 }], undefined],
+      ['agregar 0 unidades', [{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 0 }], undefined],
+      ['agregar una cantidad con decimales', [{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 1.5 }], undefined],
+      ['quitar más de una unidad', [{ itemIngredienteId: 'ii-queso', accion: 'quitar', cantidad: 1000 }], undefined],
+      ['el mismo ingrediente dos veces en un plato', [
+        { itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 1 },
+        { itemIngredienteId: 'ii-queso', accion: 'quitar', cantidad: 1 },
+      ], undefined],
+    ])('%s → 400 y no se crea el pedido', async (_caso, mods, item) => {
+      await expect(pedirConModificaciones(mods, item)).rejects.toThrow(BadRequestException)
+
+      expect(mockPrisma.pedido.create).not.toHaveBeenCalled()
+      expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
+    })
+
+    it('un ingrediente de OTRO plato no se cuela sin cargo: antes se guardaba la modificación sin cobrarla', async () => {
+      // El plato barato no tiene el extra del plato caro: la modificación pedida no es suya.
+      const barato = { id: 'item-barato', precioBase: 500, restauranteId: 'rest-1', ingredientes: [] }
+
+      await expect(
+        pedirConModificaciones([{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 3 }], barato),
+      ).rejects.toThrow(BadRequestException)
+    })
+
+    it('el 400 dice de qué plato es la modificación que ya no vale (un ingrediente que el local cambió)', async () => {
+      const promesa = pedirConModificaciones(
+        [{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 3 }],
+        { ...ITEM_CON_INGREDIENTE, nombre: 'Pizza', ingredientes: [{ ...ITEM_CON_INGREDIENTE.ingredientes[0], cantidadMax: 1 }] },
+      )
+
+      await expect(promesa).rejects.toThrow(new BadRequestException('Pizza: Ese ingrediente se puede agregar de 1 a 1 unidades'))
+    })
+
+    it('los límites exactos sí pasan: el máximo del ingrediente y quitar de a una', async () => {
+      await pedirConModificaciones([{ itemIngredienteId: 'ii-queso', accion: 'agregar', cantidad: 3 }])
+
+      expect(mockPrisma.pedido.create).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // ── create — la sesión se mira dentro de la transacción (B-15) ───────────
+  // El chequeo de arriba (findUnique) es una lectura sin lock: entre ese chequeo y el insert, el salón puede estar cobrando
+  // y cerrando la mesa. El insert de un pedido no entra en la serialización del cobro, así que el pedido quedaba en una
+  // sesión cerrada, en cocina y sin cobrar. Por eso el pedido primero "escribe" la fila de la sesión (solo si sigue activa):
+  // choca con el cierre, y el cobro reintenta con el pedido ya adentro.
+
+  describe('create — la sesión dentro de la transacción', () => {
+    it('toma la sesión (solo si sigue activa) antes de crear el pedido', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.itemMenu.findMany.mockResolvedValue([ITEM_SIMPLE])
+      const orden: string[] = []
+      mockPrisma.sesionMesa.updateMany.mockImplementation(async () => (orden.push('sesion'), { count: 1 }))
+      mockPrisma.pedido.create.mockImplementation(async () => (orden.push('pedido'), PEDIDO_CREADO))
+
+      await service.create('Bearer valid.token', { items: [{ itemMenuId: 'item-1', cantidad: 1, modificaciones: [] }] })
+
+      expect(orden).toEqual(['sesion', 'pedido'])
+      expect(mockPrisma.sesionMesa.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'sesion-1', estado: 'activa' } }),
+      )
+    })
+
+    it('si el salón cerró la mesa entre el chequeo y la transacción → 400, sin pedido ni aviso a cocina', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA) // todavía activa cuando se mira
+      mockPrisma.itemMenu.findMany.mockResolvedValue([ITEM_SIMPLE])
+      mockPrisma.sesionMesa.updateMany.mockResolvedValue({ count: 0 }) // y ya cerrada cuando se escribe
+
+      await expect(
+        service.create('Bearer valid.token', { items: [{ itemMenuId: 'item-1', cantidad: 1, modificaciones: [] }] }),
+      ).rejects.toThrow(new BadRequestException('Sesión no activa'))
+      expect(mockPrisma.pedido.create).not.toHaveBeenCalled()
+      expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
+    })
+  })
+
   // ── create — cálculo de precio ────────────────────────────────────────────
 
   describe('create — cálculo de precio', () => {
@@ -242,34 +392,6 @@ describe('OrdersService', () => {
             items: expect.objectContaining({
               create: expect.arrayContaining([
                 expect.objectContaining({ precioUnitario: 2000 }),
-              ]),
-            }),
-          }),
-        }),
-      )
-    })
-
-    it('ingredienteId que no existe en el item no suma precio (no panics)', async () => {
-      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
-      mockPrisma.sesionMesa.findUnique.mockResolvedValue(SESION_ACTIVA)
-      mockPrisma.itemMenu.findMany.mockResolvedValue([ITEM_SIMPLE])
-
-      await service.create('Bearer valid.token', {
-        items: [
-          {
-            itemMenuId: 'item-1',
-            cantidad: 1,
-            modificaciones: [{ itemIngredienteId: 'ii-inexistente', accion: 'agregar', cantidad: 1 }],
-          },
-        ],
-      })
-
-      expect(mockPrisma.pedido.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            items: expect.objectContaining({
-              create: expect.arrayContaining([
-                expect.objectContaining({ precioUnitario: 1500 }),
               ]),
             }),
           }),
