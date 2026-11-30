@@ -32,7 +32,6 @@ export function PagosParaRevision({ restauranteId }: { restauranteId: string }) 
   }, [restauranteId])
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- la lectura al cambiar de restaurante
     void leer()
   }, [leer])
 
