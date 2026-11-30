@@ -18,7 +18,23 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(method: string, path: string, body?: unknown, token?: string): Promise<T> {
+const oyentesDelRechazo = new Set<(token: string) => void>()
+
+/** Avisa cuando un pedido con token vuelve con 401 o 403: la app mira si la mesa de ese token sigue abierta (B-28). */
+export function alRechazarElToken(oyente: (token: string) => void): () => void {
+  oyentesDelRechazo.add(oyente)
+  return () => {
+    oyentesDelRechazo.delete(oyente)
+  }
+}
+
+async function req<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  token?: string,
+  { avisarElRechazo = true }: { avisarElRechazo?: boolean } = {},
+): Promise<T> {
   const headers: Record<string, string> = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers['Authorization'] = `Bearer ${token}`
@@ -28,6 +44,7 @@ async function req<T>(method: string, path: string, body?: unknown, token?: stri
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   if (!res.ok) {
+    if (avisarElRechazo && token && (res.status === 401 || res.status === 403)) oyentesDelRechazo.forEach((oyente) => oyente(token))
     const err = (await res.json().catch(() => ({}))) as Record<string, unknown>
     throw new ApiError(
       typeof err['message'] === 'string' ? err['message'] : `Error ${res.status}`,
@@ -69,6 +86,9 @@ export const api = {
   },
 
   sessions: {
+    // No avisa el rechazo: es la consulta que se hace al recibir ese aviso.
+    estado: (jwt: string, sesionId: string) =>
+      req<{ activa: boolean }>('GET', `/sesiones/${sesionId}/estado`, undefined, jwt, { avisarElRechazo: false }),
     // Con una cuenta iniciada se manda su token de Supabase: el servidor registra la mesa a su nombre y no como
     // "Invitado". Sin cuenta, o con un token que ya no sirve, la persona entra como invitada.
     open: async (data: {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { io } from 'socket.io-client'
 import { urlDelSocket } from '@menyu/ui/socket'
@@ -27,7 +27,7 @@ import { usePublicMenuStore } from './store/publicMenuStore'
 import { GraciasCard } from './components/GraciasCard'
 import { Anunciador } from './components/Anunciador'
 import { SeguimientoDeRuta } from './components/SeguimientoDeRuta'
-import { C } from './theme'
+import { alRechazarElToken, api, ApiError } from './services/api'
 import { anunciar } from './utils/anunciador'
 
 const WS_BASE =
@@ -39,7 +39,6 @@ function SessionGuard({ children }: { children: React.ReactNode }) {
   const sesionId      = useSessionStore((s) => s.sesionId)
   const clear         = useSessionStore((s) => s.clear)
   const navigate      = useNavigate()
-  const [sesionCerrada, setSesionCerrada] = useState(false)
   const [showGracias, setShowGracias] = useState(false)
 
   // Ref para siempre tener el sesionId actual dentro del handler del socket
@@ -47,12 +46,36 @@ function SessionGuard({ children }: { children: React.ReactNode }) {
   const sesionIdRef = useRef(sesionId)
   useEffect(() => { sesionIdRef.current = sesionId }, [sesionId])
 
+  // La mesa se pudo cerrar (o el token vencer) sin que llegara el aviso, con el celular desconectado: se pregunta (B-28).
+  // Sin respuesta (sin conexión, un error del servidor) no se sabe nada y no se muestra nada.
+  const comprobarLaSesion = useCallback(async () => {
+    const sid = sesionIdRef.current
+    if (!jwt || !sid) return
+    let termino: boolean
+    try {
+      termino = !(await api.sessions.estado(jwt, sid)).activa
+    } catch (e) {
+      termino = e instanceof ApiError && (e.status === 401 || e.status === 403)
+    }
+    // La pantalla del pago acreditado ya agradece y despide
+    if (termino && sesionIdRef.current === sid && window.location.pathname !== '/pago/exitoso') setShowGracias(true)
+  }, [jwt])
+
+  // Lo mismo si un pedido de la mesa vuelve rechazado
+  useEffect(
+    () => alRechazarElToken((token) => { if (token === jwt) void comprobarLaSesion() }),
+    [jwt, comprobarLaSesion],
+  )
+
   useEffect(() => {
     if (!restauranteId) return
     // El JWT de la mesa viaja en el handshake (`auth`) y el gateway lo verifica al unirse a la sala. Con un JWT nuevo
     // (otra mesa del mismo restaurante) se reconecta: socket.io reusa el `auth` en cada reconexión.
     const socket = io(`${WS_BASE}/ws`, { transports: ['websocket'], auth: jwt ? { token: jwt } : {} })
-    socket.on('connect', () => socket.emit('session:join', { restauranteId }))
+    socket.on('connect', () => {
+      socket.emit('session:join', { restauranteId })
+      void comprobarLaSesion()
+    })
     socket.on('sesion:cerrada', ({ sesionId: sid }: { sesionId: string }) => {
       if (sesionIdRef.current && sid === sesionIdRef.current) setShowGracias(true)
     })
@@ -61,22 +84,14 @@ function SessionGuard({ children }: { children: React.ReactNode }) {
     })
     socket.on('menu:updated', ({ restauranteId: rid }: { restauranteId: string }) => {
       if (rid !== restauranteId) return
-      const { clear: clearMenu, fetchMenu } = usePublicMenuStore.getState()
-      clearMenu()
-      // Se recarga solo, sin que nadie toque nada: cuando llegó el menú nuevo se avisa (y si no llegó, no se dice que se actualizó).
-      void fetchMenu(rid).then(() => {
-        const { menu, error } = usePublicMenuStore.getState()
-        if (menu && !error) anunciar('El menú se actualizó')
+      // Se recarga solo, sin que nadie toque nada, y sin sacar la que se está mirando (B-35): cuando llegó el menú nuevo se
+      // avisa (y si no llegó, no se dice que se actualizó).
+      void usePublicMenuStore.getState().actualizarMenu(rid).then((llego) => {
+        if (llego) anunciar('El menú se actualizó')
       })
     })
     return () => { socket.off('sesion:cobrada'); socket.disconnect() }
-  }, [restauranteId, jwt])
-
-  const handleAceptar = () => {
-    clear()
-    setSesionCerrada(false)
-    navigate('/')
-  }
+  }, [restauranteId, jwt, comprobarLaSesion])
 
   return (
     <>
@@ -100,65 +115,6 @@ function SessionGuard({ children }: { children: React.ReactNode }) {
       )}
       {/* Con la tarjeta de gracias abierta (un diálogo de alerta), la pantalla de abajo queda inerte: sin foco ni lectura. */}
       <div inert={showGracias}>{children}</div>
-      {sesionCerrada && (
-        <div
-          style={{
-            position:       'fixed',
-            inset:          0,
-            background:     'rgba(0,0,0,0.6)',
-            display:        'flex',
-            alignItems:     'center',
-            justifyContent: 'center',
-            zIndex:         9999,
-          }}
-        >
-          <div
-            style={{
-              background:   'white',
-              borderRadius: 16,
-              padding:      32,
-              width:        320,
-              maxWidth:     '90vw',
-              textAlign:    'center',
-            }}
-          >
-            <h3 style={{
-              fontFamily: 'Montserrat,sans-serif',
-              fontWeight: 700,
-              fontSize:   20,
-              color:      '#2D3561',
-              margin:     '0 0 10px',
-            }}>
-              Sesión finalizada
-            </h3>
-            <p style={{
-              fontFamily: 'Inter,sans-serif',
-              fontSize:   14,
-              color:      '#6b7280',
-              margin:     '0 0 24px',
-            }}>
-              El establecimiento cerró tu sesión de mesa.
-            </p>
-            <button
-              onClick={handleAceptar}
-              style={{
-                width:      '100%',
-                padding:    '12px 0',
-                borderRadius: 10,
-                border:     'none',
-                background: C.orange,
-                color:      'white',
-                fontFamily: 'Montserrat,sans-serif',
-                fontWeight: 700,
-                fontSize:   14,
-                cursor:     'pointer',
-              }}
-            >
-              Entendido
-            </button>
-          </div>
-        </div>
-      )}
     </>
   )
 }

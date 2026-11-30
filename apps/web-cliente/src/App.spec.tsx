@@ -1,11 +1,12 @@
 import type { DiscoveryRestauranteDetalle } from '@menyu/types'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from './App'
-import { api } from './services/api'
+import { api, ApiError } from './services/api'
 import { reiniciarDiscoveryStore } from './store/discoveryStore'
 import { useSessionStore } from './store/sessionStore'
 import { crearMenu, crearPlato, crearRestaurante } from './test/fixtures'
 import { usePublicMenuStore } from './store/publicMenuStore'
+import { useComensalStore } from './store/comensalStore'
 import { axe } from './test/axe'
 import { anunciar, useAnunciadorStore } from './utils/anunciador'
 
@@ -14,7 +15,7 @@ vi.mock('./services/api', async (importarOriginal) => ({
   api: {
     discovery: { listar: vi.fn(), buscar: vi.fn(), restaurante: vi.fn() },
     menu: { publico: vi.fn() },
-    sessions: { open: vi.fn() },
+    sessions: { open: vi.fn(), estado: vi.fn() },
   },
 }))
 
@@ -261,6 +262,65 @@ describe('el local cierra o cobra la sesión de la mesa (accesibilidad)', () => 
   }
   const pantallaDeAbajo = () => screen.getByRole('heading', { level: 1, name: 'Descubrí dónde comer' })
 
+  // B-28: si la mesa se cerró con el celular desconectado, el aviso no llega: se pregunta cada vez que conecta
+  describe('cuando el aviso no pudo llegar', () => {
+    const conectar = () => act(async () => { (socketFalso.on.mock.calls.find(([n]) => n === 'connect')![1] as () => void)() })
+    beforeEach(() => { vi.mocked(api.sessions.estado).mockReset() })
+
+    it('al conectar, si la sesión ya no está abierta aparece la tarjeta de gracias', async () => {
+      vi.mocked(api.sessions.estado).mockResolvedValue({ activa: false })
+      await abrirLaApp()
+
+      await conectar()
+
+      expect(api.sessions.estado).toHaveBeenCalledWith('jwt-de-mesa', 'ses-1')
+      expect(screen.getByRole('alertdialog', { name: '¡Gracias por su visita!' })).toHaveAccessibleDescription('Su sesión ha sido cerrada. Esperamos verle pronto.')
+    })
+
+    it('con el token vencido (401) también', async () => {
+      vi.mocked(api.sessions.estado).mockRejectedValue(new ApiError('Session JWT inválido o expirado', 401))
+      await abrirLaApp()
+
+      await conectar()
+
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    })
+
+    it.each([
+      ['la sesión sigue abierta', () => Promise.resolve({ activa: true })],
+      ['no hay conexión', () => Promise.reject(new TypeError('Failed to fetch'))],
+      ['el servidor falla', () => Promise.reject(new ApiError('Error 500', 500))],
+      ['el servidor todavía no tiene esa ruta', () => Promise.reject(new ApiError('Cannot GET', 404))],
+    ])('si %s no aparece nada', async (_caso, respuesta) => {
+      vi.mocked(api.sessions.estado).mockImplementation(respuesta)
+      await abrirLaApp()
+
+      await conectar()
+
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+
+    it('sin sesión de mesa no pregunta', async () => {
+      useSessionStore.setState({ jwt: null, sesionId: null })
+      await abrirLaApp()
+
+      await conectar()
+
+      expect(api.sessions.estado).not.toHaveBeenCalled()
+    })
+
+    it('la pantalla del pago acreditado ya despide: no se le superpone la tarjeta', async () => {
+      vi.mocked(api.sessions.estado).mockResolvedValue({ activa: false })
+      useComensalStore.setState({ comensalId: 'com-1' })
+      abrirEn('/pago/exitoso')
+      await screen.findByRole('heading', { level: 1, name: '¡Gracias por su visita!' })
+
+      await conectar()
+
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+  })
+
   it.each(['sesion:cerrada', 'sesion:cobrada'] as const)(
     'con "%s" aparece un diálogo de alerta con el foco en su mensaje, y la pantalla de abajo queda inerte',
     async (evento) => {
@@ -345,6 +405,37 @@ describe('el restaurante cambia el menú con la mesa abierta (accesibilidad)', (
     await act(async () => { alActualizarElMenu()({ restauranteId: 'otro-restaurante' }) })
 
     expect(api.menu.publico).not.toHaveBeenCalled()
+    expect(useAnunciadorStore.getState().mensaje).toBe('')
+  })
+
+  // B-35: la carta que se está mirando se reemplaza al llegar la nueva; no se borra mientras tanto ni si falla
+  it('mientras llega la nueva sigue la que estaba, sin pantalla de carga', async () => {
+    const vieja = crearMenu({ restaurante: { id: 'rest-1', nombre: 'Antes', nombreSeccionRecomendados: 'RECOMENDACIONES' } })
+    const nueva = crearMenu({ restaurante: { id: 'rest-1', nombre: 'Después', nombreSeccionRecomendados: 'RECOMENDACIONES' } })
+    usePublicMenuStore.setState({ menu: vieja })
+    let llegar!: () => void
+    vi.mocked(api.menu.publico).mockReturnValue(new Promise((resolver) => { llegar = () => resolver(nueva) }))
+    abrirEn('/')
+    await screen.findByRole('heading', { level: 1, name: 'Descubrí dónde comer' })
+
+    act(() => alActualizarElMenu()({ restauranteId: 'rest-1' }))
+
+    expect(usePublicMenuStore.getState()).toMatchObject({ menu: vieja, loading: false })
+    await act(async () => { llegar() })
+    expect(usePublicMenuStore.getState().menu).toBe(nueva)
+    expect(useAnunciadorStore.getState().mensaje).toBe('El menú se actualizó')
+  })
+
+  it('si la nueva no llega queda la que estaba, sin error', async () => {
+    const vieja = crearMenu({ restaurante: { id: 'rest-1', nombre: 'Antes', nombreSeccionRecomendados: 'RECOMENDACIONES' } })
+    usePublicMenuStore.setState({ menu: vieja })
+    vi.mocked(api.menu.publico).mockRejectedValue(new Error('sin conexión'))
+    abrirEn('/')
+    await screen.findByRole('heading', { level: 1, name: 'Descubrí dónde comer' })
+
+    await act(async () => { alActualizarElMenu()({ restauranteId: 'rest-1' }) })
+
+    expect(usePublicMenuStore.getState()).toMatchObject({ menu: vieja, error: null })
     expect(useAnunciadorStore.getState().mensaje).toBe('')
   })
 

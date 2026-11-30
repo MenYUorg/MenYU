@@ -75,13 +75,13 @@ export function MenuView({ modo, restauranteId }: MenuViewProps) {
   }, [restauranteId, menuId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if ((menu?.descuentos ?? []).length > 0) {
-      setCategoriaActiva('descuentos')
-    } else if (menu?.recomendados && menu.recomendados.length > 0) {
-      setCategoriaActiva('recomendados')
-    } else if (menu?.categorias[0]?.id) {
-      setCategoriaActiva(menu.categorias[0].id)
-    }
+    const secciones = [
+      ...((menu?.descuentos ?? []).length > 0 ? ['descuentos'] : []),
+      ...((menu?.recomendados ?? []).length > 0 ? ['recomendados'] : []),
+      ...(menu?.categorias ?? []).map((categoria) => categoria.id),
+    ]
+    // Si la carta se reemplazó con la pantalla abierta, el chip sigue en la sección donde estaba (si todavía existe)
+    setCategoriaActiva((actual) => (secciones.includes(actual) ? actual : secciones[0] ?? actual))
   }, [menu])
 
   // Unique classifications with item counts
