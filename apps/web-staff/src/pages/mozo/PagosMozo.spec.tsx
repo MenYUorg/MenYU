@@ -20,10 +20,14 @@ vi.mock('../../services/api', () => ({
 
 const oyentes: { quierePagar?: (d: { sesionId: string }) => void; cobrada?: (d: { sesionId: string }) => void } = {}
 const desuscribir = { quiere: vi.fn(), cobrada: vi.fn() }
+const alDia: { volvio?: () => void; cerrada?: (d: { sesionId: string }) => void; abierta?: () => void } = {}
 vi.mock('../../services/socket', () => ({
   joinRestauranteComoMozo: vi.fn(),
   onSesionQuierePagar: vi.fn((fn) => { oyentes.quierePagar = fn; return desuscribir.quiere }),
   onSesionCobrada: vi.fn((fn) => { oyentes.cobrada = fn; return desuscribir.cobrada }),
+  onReconectado: vi.fn((fn) => { alDia.volvio = fn; return vi.fn() }),
+  onSesionCerrada: vi.fn((fn) => { alDia.cerrada = fn; return vi.fn() }),
+  onSesionAbierta: vi.fn((fn) => { alDia.abierta = fn; return vi.fn() }),
 }))
 
 const activasApi = vi.mocked(api.sesiones.getActivas)
@@ -344,5 +348,26 @@ describe('PagosMozo', () => {
 
       expect(screen.queryByText(TEXTO)).not.toBeInTheDocument()
     })
+  })
+})
+
+// B-26: tras un corte o cuando cambian las mesas, la lista de cobros quedaba vieja
+describe('PagosMozo: la lista de mesas se mantiene al día', () => {
+  it.each(['volvio', 'abierta'] as const)('cuando pasa "%s" vuelve a pedir las mesas abiertas', async (que) => {
+    await abrirCon([sesion('s1', '1')])
+    activasApi.mockClear()
+
+    await act(async () => { alDia[que]!() })
+
+    expect(activasApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('una mesa cerrada a mano sale de la lista', async () => {
+    await abrirCon([sesion('s1', '1'), sesion('s2', '2')])
+
+    act(() => { alDia.cerrada!({ sesionId: 's1' }) })
+
+    expect(screen.queryByText(/Mesa 1\b/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Mesa 2\b/)).toBeInTheDocument()
   })
 })

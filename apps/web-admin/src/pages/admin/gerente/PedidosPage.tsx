@@ -6,6 +6,7 @@ import { ClipboardList, Clock, ChevronRight, RefreshCw, AlertTriangle } from 'lu
 import { APARIENCIA_PEDIDOS, EditarPedidoModal, type ItemEditable } from '@menyu/ui/editar-pedido'
 import { authDelSocket } from '@menyu/auth-client'
 import { urlDelSocket } from '@menyu/ui/socket'
+import { aplicarPedidoEditado } from '@menyu/ui/pedidos'
 
 const C = {
   navy:      '#2D3561',
@@ -322,8 +323,17 @@ export function PedidosPage() {
     })
     socketRef.current = socket
 
+    let yaConecto = false
     socket.on('connect', () => {
       socket.emit('cocina:join', { restauranteId: selectedRestauranteId })
+      // Al volver de un corte, lo que pasó en el medio no vuelve a llegar: se pide de nuevo (B-26)
+      if (yaConecto) void fetchAll()
+      yaConecto = true
+    })
+
+    // Una edición que no cierra el pedido llega solo por este evento (B-30)
+    socket.on('order:edited', (pedido: PedidoAdmin) => {
+      setPedidos((prev) => aplicarPedidoEditado(prev, pedido, ESTADOS))
     })
 
     socket.on('order:new', (pedido: PedidoAdmin) => {
@@ -351,7 +361,7 @@ export function PedidosPage() {
       socket.disconnect()
       socketRef.current = null
     }
-  }, [selectedRestauranteId])
+  }, [selectedRestauranteId, fetchAll])
 
   const handleAvanzar = useCallback(async (id: string, nuevoEstado: EstadoPedido) => {
     setLoadingIds((prev) => new Set(prev).add(id))

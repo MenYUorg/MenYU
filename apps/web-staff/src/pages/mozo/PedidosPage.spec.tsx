@@ -26,7 +26,12 @@ vi.mock('../../services/impresora', () => ({
 /** Socket falso: guarda los handlers para poder "recibir" eventos del servidor. */
 const socket = {
   handlers: new Map<string, (dato?: unknown) => void>(),
-  on: vi.fn((evento: string, fn: (dato?: unknown) => void) => { socket.handlers.set(evento, fn) }),
+  // La pantalla y el que vigila la conexión escuchan el mismo evento: se llaman los dos
+  on: vi.fn((evento: string, fn: (dato?: unknown) => void) => {
+    const anterior = socket.handlers.get(evento)
+    socket.handlers.set(evento, anterior ? (dato?: unknown) => { anterior(dato); fn(dato) } : fn)
+  }),
+  off: vi.fn(),
   emit: vi.fn(),
   disconnect: vi.fn(),
 }
@@ -103,6 +108,22 @@ beforeEach(() => {
 })
 
 describe('PedidosPage (mozo)', () => {
+  // B-26: tras un corte, la pantalla quedaba con los pedidos viejos
+  it('al recuperar la conexión vuelve a pedir los pedidos', async () => {
+    pedidosApi.getByRestaurante.mockResolvedValue([])
+    render(
+      <MemoryRouter>
+        <PedidosPage />
+      </MemoryRouter>,
+    )
+    await vi.waitFor(() => expect(pedidosApi.getByRestaurante).toHaveBeenCalledTimes(3))
+
+    act(() => { socket.handlers.get('disconnect')!('transport close') })
+    await act(async () => { socket.handlers.get('connect')!() })
+
+    expect(pedidosApi.getByRestaurante).toHaveBeenCalledTimes(6)
+  })
+
   it.each([
     ['MOZO', true],
     ['JEFE_SALON', true],

@@ -18,6 +18,7 @@ import {
 import { api } from '../../services/api'
 import type { WaiterCallRico, PedidoRico } from '../../services/api'
 import * as socketService from '../../services/socket'
+import { aplicarPedidoEditado } from '@menyu/ui/pedidos'
 import { cerrarSesion } from '../../services/socket'
 import type { Pedido } from '@menyu/types'
 
@@ -376,6 +377,8 @@ export function MozoPanel() {
     const unsubLlamado = socketService.onMozoCalled(
       (data: { llamadoId: string; sesionId: string; mesaNumero: string; motivo: string }) => {
         setLlamados((prev) => {
+          // El mismo llamado puede llegar dos veces, y pedir la cuenta reemplaza los anteriores de la mesa (el backend los borra)
+          const siguen = prev.filter((l) => l.id !== data.llamadoId && !(data.motivo === 'pedir_cuenta' && l.sesionId === data.sesionId))
           const nuevo: WaiterCallRico = {
             id:        data.llamadoId,
             sesionId:  data.sesionId,
@@ -385,7 +388,7 @@ export function MozoPanel() {
             createdAt: new Date().toISOString(),
             sesion:    { mesa: { numero: data.mesaNumero } },
           }
-          return [...prev, nuevo]
+          return [...siguen, nuevo]
         })
       },
     )
@@ -399,14 +402,34 @@ export function MozoPanel() {
       }
     })
 
+    // Las tarjetas se sacan cuando dejan de valer (B-32): atendidas por otro mozo, o de una mesa que se cerró o se cobró
+    const sacarLosDe = ({ sesionId }: { sesionId: string }) => setLlamados((prev) => prev.filter((l) => l.sesionId !== sesionId))
+    const unsubAtendido = socketService.onLlamadoAtendido(({ llamadoId }) => setLlamados((prev) => prev.filter((l) => l.id !== llamadoId)))
+    const unsubCerrada = socketService.onSesionCerrada(sacarLosDe)
+    const unsubCobrada = socketService.onSesionCobrada(sacarLosDe)
+    // Un pedido listo que se edita (o se anula) cambia o sale de la lista
+    const unsubEditado = socketService.onPedidoEditado((pedido: Pedido) => {
+      setPedidosListos((prev) => aplicarPedidoEditado(prev, pedido as unknown as PedidoRico, ['listo']))
+    })
+    // Lo que pasó durante un corte no vuelve a llegar: se pide de nuevo (B-26)
+    const unsubReconectado = socketService.onReconectado(() => {
+      void cargarLlamados()
+      void cargarPedidosListos()
+    })
+
     return () => {
       unsubLlamado()
       unsubPedido()
+      unsubAtendido()
+      unsubCerrada()
+      unsubCobrada()
+      unsubEditado()
+      unsubReconectado()
       // No desconectamos el socket en cleanup para evitar el error de StrictMode
       // ("WebSocket closed before connection established" en desarrollo).
       // El socket se desconecta solo cuando se cierra la pestaña o se llama logout.
     }
-  }, [restauranteId])
+  }, [restauranteId, cargarLlamados, cargarPedidosListos])
 
   const nombreMozo  = perfil.nombre || perfil.email
   const initials    = getInitials(nombreMozo)

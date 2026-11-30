@@ -7,9 +7,14 @@ import {
   onPedidoActualizado,
   onPedidoEditado,
   onPedidoNuevo,
+  onLlamadoAtendido,
+  onReconectado,
+  onSesionAbierta,
+  onSesionCerrada,
   onSesionCobrada,
   onSesionQuierePagar,
 } from './socket'
+import { useConexionStore } from '../utils/conexion'
 import { logoutSimulado, reiniciarSesionDePrueba, sesionDePrueba } from '../test/authClient'
 
 vi.mock('@menyu/auth-client', async () => (await import('../test/authClient')).moduloSimulado())
@@ -125,6 +130,9 @@ describe('el socket de web-staff', () => {
     ['order:edited', onPedidoEditado],
     ['sesion:quierePagar', onSesionQuierePagar],
     ['sesion:cobrada', onSesionCobrada],
+    ['waiter:attended', onLlamadoAtendido],
+    ['sesion:cerrada', onSesionCerrada],
+    ['sesion:abierta', onSesionAbierta],
   ] as const)('%s se escucha y se puede dejar de escuchar', (evento, suscribir) => {
     const oyente = vi.fn()
 
@@ -134,6 +142,55 @@ describe('el socket de web-staff', () => {
     expect(socketFalso.on).toHaveBeenCalledWith(evento, oyente)
     desuscribir()
     expect(socketFalso.off).toHaveBeenCalledWith(evento, oyente)
+  })
+
+  // B-26: las pantallas que usan esta conexión vuelven a pedir los datos al recuperarla, y se avisa mientras está caída
+  describe('cuando se corta la conexión', () => {
+    const cortar = (motivo = 'transport close') => {
+      socketFalso.connected = false
+      for (const [evento, fn] of socketFalso.on.mock.calls) {
+        if (evento === 'disconnect') (fn as (m: string) => void)(motivo)
+      }
+    }
+    beforeEach(() => useConexionStore.setState({ caidos: new Set() }))
+
+    it('avisa a quien pidió saber que volvió, recién cuando vuelve', () => {
+      const volvio = vi.fn()
+      joinRestauranteComoCocina('rest-1')
+      onReconectado(volvio)
+      conectar()
+      expect(volvio).not.toHaveBeenCalled()
+
+      cortar()
+      expect(useConexionStore.getState().caidos.size).toBe(1)
+      conectar()
+
+      expect(volvio).toHaveBeenCalledTimes(1)
+      expect(useConexionStore.getState().caidos.size).toBe(0)
+    })
+
+    it('se puede dejar de escuchar', () => {
+      const volvio = vi.fn()
+      joinRestauranteComoCocina('rest-1')
+      const dejar = onReconectado(volvio)
+      conectar()
+      dejar()
+
+      cortar()
+      conectar()
+
+      expect(volvio).not.toHaveBeenCalled()
+    })
+
+    it('desconectar a propósito (cambiar de restaurante o cerrar sesión) no deja el aviso puesto', () => {
+      joinRestauranteComoMozo('rest-1')
+      conectar()
+      cortar()
+
+      disconnect()
+
+      expect(useConexionStore.getState().caidos.size).toBe(0)
+    })
   })
 
   describe('al cambiar de restaurante', () => {
