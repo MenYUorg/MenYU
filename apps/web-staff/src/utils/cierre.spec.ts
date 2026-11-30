@@ -197,6 +197,12 @@ describe('el resultado del cierre', () => {
     expect(resultadoDesdeElCierre(RESPUESTA)).toEqual({ turnoId: 'turno-1', cerradoEn: CERRADO, arqueos: ARQUEOS, mesasAbiertas: MESAS })
   })
 
+  it('desde un cierre cuyas mesas abiertas no se pudieron leer (avisos null): el resultado las trae en null', () => {
+    const sinSaber = { ...RESPUESTA, avisos: { mesasAbiertas: null } }
+
+    expect(resultadoDesdeElCierre(sinSaber)).toEqual({ turnoId: 'turno-1', cerradoEn: CERRADO, arqueos: ARQUEOS, mesasAbiertas: null })
+  })
+
   it('una respuesta con el turno abierto es un error', () => {
     expect(() => resultadoDesdeElCierre({ ...RESPUESTA, turno: { ...RESPUESTA.turno, cerradoEn: null } })).toThrow(
       'La respuesta del cierre trae el turno abierto',

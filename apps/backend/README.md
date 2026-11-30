@@ -151,9 +151,9 @@ su propio proyecto).
 
 - `NODE_ENV` debe ser `development` en local: con `production`,
   `prisma.service.ts` fuerza SSL y la conexión al contenedor falla.
-- `prisma.config.ts` pisa la config de `package.json#prisma`. El `seed` sigue
-  tomándose de `package.json` (Prisma lo resuelve igual), pero de cara a
-  Prisma 7 conviene migrarlo a `migrations.seed` en `prisma.config.ts`.
+- La config de Prisma vive en `prisma.config.ts`, incluido el comando del seed (`migrations.seed`);
+  `package.json#prisma` está deprecado y ya no existe. El seed se corre con
+  `pnpm --filter @menyu/api seed` (o `prisma db seed`).
 - La búsqueda de Discovery (`GET /api/discovery/buscar`) ignora los acentos con la extensión `unaccent` de
   PostgreSQL, que crea la migración `enable_unaccent`: en la base local alcanza con `migrate deploy`. En
   Supabase la extensión suele vivir en el esquema `extensions`, que está en el `search_path` de los roles,

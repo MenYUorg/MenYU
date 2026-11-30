@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { METODOS_ARQUEO } from '../common/caja.constant'
 import { PrismaService } from '../prisma/prisma.service'
@@ -65,6 +66,21 @@ describe('endpoints del cierre del turno', () => {
       ])
       expect(res.body.avisos).toEqual({ mesasAbiertas: [] })
       expect(base.turnos[0].cerradoPorUsuarioId).toBe(cuenta.id)
+    })
+
+    it('si falla la lectura de las mesas abiertas, el cierre sale 200 con mesasAbiertas null y no un 500', async () => {
+      // Arrange
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+      prisma.sesionMesa.findMany.mockRejectedValueOnce(new Error('se cayó la lectura'))
+
+      // Act
+      const res = await cerrar(VALIDO)
+
+      // Assert
+      expect(res.status).toBe(200)
+      expect(res.body.avisos).toEqual({ mesasAbiertas: null })
+      expect(base.turnos[0].cerradoEn).toBeInstanceOf(Date)
+      warn.mockRestore()
     })
 
     it.each([

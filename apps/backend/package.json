@@ -2,13 +2,11 @@
   "name": "@menyu/api",
   "version": "0.0.1",
   "private": true,
-  "prisma": {
-    "seed": "ts-node --transpile-only prisma/seed.ts"
-  },
   "scripts": {
     "build": "prisma generate && nest build",
     "dev": "nest start --watch",
     "start": "node dist/main",
+    "seed": "prisma db seed",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
@@ -40,7 +38,10 @@
     "jose": "^5.10.0",
     "mercadopago": "^3.2.0",
     "multer": "^2.1.1",
+    "nestjs-pino": "5.3.2",
     "pg": "^8.20.0",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
     "prisma": "^6.0.0",
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
@@ -61,6 +62,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/supertest": "^6.0.0",
     "jest": "^30.3.0",
+    "pino-pretty": "^13.2.0",
     "socket.io-client": "^4.8.3",
     "supertest": "^7.0.0",
     "ts-jest": "^29.4.9",
