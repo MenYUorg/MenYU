@@ -4,10 +4,10 @@ Código: `apps/backend/src/logging/` (nestjs-pino). Se prende en `main.ts` con `
 
 ## Formato
 
-- **Producción** (`NODE_ENV=production`, que el Dockerfile fija también en staging): una línea JSON por evento, todo por **stdout** (Railway marca como error lo que sale por stderr). `level` es la etiqueta (`info`, `warn`, `error`), el texto va en `message` y la hora en ISO.
-- **Local**: legible y con colores, con `pino-pretty` (devDependency: la imagen de Docker no lo trae, así que en producción no se referencia).
+- **Por defecto, en cualquier entorno** (producción, staging, local): una línea JSON por evento, todo por **stdout** (Railway marca como error lo que sale por stderr). `level` es la etiqueta (`info`, `warn`, `error`), el texto va en `message` y la hora en ISO.
+- **Legible en local**: con `LOG_PRETTY=true` y con colores, con `pino-pretty`. Es devDependency (la imagen de Docker no la trae), así que solo se usa si se pide y se puede resolver; si no, sigue en JSON y avisa con una línea `warn`. No depende de `NODE_ENV`: el Dockerfile fija `NODE_ENV=production`, pero Railway carga el suyo y lo pisa (en staging vale `staging`).
 - **Tests** (`NODE_ENV=test`): callado, salvo que se defina `LOG_LEVEL`.
-- **Nivel**: `LOG_LEVEL` = `error` | `warn` | `info` | `debug`. Sin definir: `info` en producción, `debug` en local.
+- **Nivel**: `LOG_LEVEL` = `error` | `warn` | `info` | `debug`. Sin definir: `info` con `NODE_ENV=production` y `debug` con cualquier otro valor (también `staging`).
 
 ## Id de correlación
 

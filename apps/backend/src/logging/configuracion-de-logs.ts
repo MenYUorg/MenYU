@@ -28,11 +28,11 @@ export function idDelRequest(entrante: unknown): string {
  * Las opciones de pino-http. Todo sale por stdout (Railway marca como error lo que sale por stderr), en JSON con
  * `level` como etiqueta ("info", "warn", "error") y `message` en vez de `msg`.
  *
- * `pino-pretty` es devDependency: la imagen de Docker no lo trae, así que el transporte solo se referencia fuera de
- * producción (NODE_ENV=production lo fija el Dockerfile también en staging).
+ * `pino-pretty` es devDependency: la imagen de Docker no lo trae. Solo se referencia si se pide con
+ * `LOG_PRETTY=true` y se puede resolver; no depende de NODE_ENV (Railway lo carga con valores propios, como
+ * `staging`, que pisan el del Dockerfile). En cualquier otro caso: JSON por stdout, sin transporte.
  */
-export function opcionesDePino(env: NodeJS.ProcessEnv = process.env) {
-  const produccion = env.NODE_ENV === 'production'
+export function opcionesDePino(env: NodeJS.ProcessEnv = process.env, resolver: (modulo: string) => unknown = require.resolve) {
   return {
     // En los tests (NODE_ENV=test) los logs se callan salvo que se pida un nivel.
     level: env.NODE_ENV === 'test' && !env.LOG_LEVEL ? 'silent' : nivelDeLogs(env),
@@ -69,13 +69,27 @@ export function opcionesDePino(env: NodeJS.ProcessEnv = process.env) {
         return metodo.apply(this, entrada)
       },
     },
-    ...(produccion || env.NODE_ENV === 'test'
-      ? {}
-      : {
-          transport: {
-            target: 'pino-pretty',
-            options: { colorize: true, messageKey: 'message', translateTime: 'SYS:HH:MM:ss', ignore: 'pid,hostname' },
-          },
-        }),
+    ...(transporteLegible(env, resolver) ? { transport: TRANSPORTE_LEGIBLE } : {}),
+  }
+}
+
+const TRANSPORTE_LEGIBLE = {
+  target: 'pino-pretty',
+  options: { colorize: true, messageKey: 'message', translateTime: 'SYS:HH:MM:ss', ignore: 'pid,hostname' },
+}
+
+/**
+ * ¿Salen los logs legibles? Solo con `LOG_PRETTY=true` y con pino-pretty instalado. Si se pide y no está, avisa por
+ * stdout (una línea JSON, como el resto) y sigue en JSON: nunca es un error de arranque.
+ */
+function transporteLegible(env: NodeJS.ProcessEnv, resolver: (modulo: string) => unknown): boolean {
+  if (env.LOG_PRETTY?.trim().toLowerCase() !== 'true') return false
+  try {
+    resolver('pino-pretty')
+    return true
+  } catch {
+    const aviso = { level: 'warn', time: new Date().toISOString(), message: 'LOG_PRETTY=true pero pino-pretty no está instalado: los logs salen en JSON' }
+    process.stdout.write(`${JSON.stringify(aviso)}\n`)
+    return false
   }
 }

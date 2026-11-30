@@ -409,9 +409,43 @@ describe('logs estructurados', () => {
       }
     })
 
-    it('fuera de producción las opciones usan pino-pretty; en producción no referencian ningún transporte', () => {
-      expect(opcionesDePino({ NODE_ENV: 'development' })).toMatchObject({ transport: { target: 'pino-pretty' } })
-      expect(opcionesDePino({ NODE_ENV: 'production' })).not.toHaveProperty('transport')
+    it.each(['production', 'staging', 'development', 'test', undefined])(
+      'con NODE_ENV=%s y sin LOG_PRETTY no hay transporte: JSON por stdout',
+      (nodeEnv) => {
+        expect(opcionesDePino({ NODE_ENV: nodeEnv })).not.toHaveProperty('transport')
+      },
+    )
+
+    it('con LOG_PRETTY=true y pino-pretty resoluble usa su transporte, sin importar NODE_ENV', () => {
+      expect(opcionesDePino({ NODE_ENV: 'staging', LOG_PRETTY: 'true' }, () => '/pino-pretty')).toMatchObject({
+        transport: { target: 'pino-pretty' },
+      })
+    })
+
+    it.each(['false', '1', '', 'yes'])('LOG_PRETTY=%j no lo pide', (valor) => {
+      expect(opcionesDePino({ LOG_PRETTY: valor }, () => '/pino-pretty')).not.toHaveProperty('transport')
+    })
+
+    it('con LOG_PRETTY=true y pino-pretty no resoluble no hay transporte, no tira y avisa en JSON por stdout', () => {
+      // Arrange
+      const escribir = jest.spyOn(process.stdout, 'write').mockImplementation(() => true)
+      const noEsta = () => {
+        throw new Error("Cannot find module 'pino-pretty'")
+      }
+
+      // Act
+      const opciones = opcionesDePino({ NODE_ENV: 'staging', LOG_PRETTY: 'true' }, noEsta)
+
+      // Assert
+      const salida = escribir.mock.calls.map(([texto]) => String(texto)).join('')
+      escribir.mockRestore()
+      expect(opciones).not.toHaveProperty('transport')
+      expect(JSON.parse(salida)).toMatchObject({ level: 'warn', message: expect.stringContaining('pino-pretty') })
+    })
+
+    it('el nivel por defecto con NODE_ENV=staging es debug (solo production da info)', () => {
+      expect(nivelDeLogs({ NODE_ENV: 'staging' })).toBe('debug')
+      expect(nivelDeLogs({ NODE_ENV: 'production' })).toBe('info')
     })
   })
 
@@ -445,6 +479,23 @@ describe('logs estructurados', () => {
         throw new Error("Cannot find module 'pino-pretty'")
       })
       const http = await levantar({ NODE_ENV: 'production' })
+
+      // Act
+      const res = await http.get('/api/prueba')
+
+      // Assert
+      expect(res.status).toBe(200)
+      expect(lineas().length).toBeGreaterThan(0)
+      jest.dontMock('pino-pretty')
+    })
+
+    it('la app arranca y loguea con NODE_ENV=staging (el que carga Railway) sin pino-pretty', async () => {
+      // Arrange
+      jest.resetModules()
+      jest.doMock('pino-pretty', () => {
+        throw new Error("Cannot find module 'pino-pretty'")
+      })
+      const http = await levantar({ NODE_ENV: 'staging' })
 
       // Act
       const res = await http.get('/api/prueba')
