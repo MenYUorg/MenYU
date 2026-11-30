@@ -182,7 +182,7 @@ function PedidoSesionCard({ pedido }: { pedido: SesionActivaRico['pedidos'][0] }
       </div>
       {pedido.items.map((item) => (
         <div key={item.id} style={{ fontSize: 13, color: '#374151', marginBottom: 2 }}>
-          {item.cantidad}× {item.itemNombre}
+          {item.cantidadEditada ?? item.cantidad}× {item.itemNombre}
           {item.modificaciones.length > 0 && (
             <div style={{ paddingLeft: 12 }}>
               {item.modificaciones.map((mod, i) => (

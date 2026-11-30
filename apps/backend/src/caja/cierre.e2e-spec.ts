@@ -99,8 +99,9 @@ describe('Movimientos y cierre del turno contra Postgres (e2e)', () => {
     expect((await movimiento(jefe, turnoId, principal, 'EGRESO', 750.5)).status).toBe(201)
     expect((await movimiento(jefe, turnoId, barra, 'EGRESO', 300)).status).toBe(201)
 
+    // Una mesa tiene a lo sumo una sesión activa (índice único parcial `sesion_mesa_mesa_id_activa_key`): antes este test
+    // armaba dos en mesa1 para probar que el aviso cuenta mesas y no sesiones.
     const sesion = await fx.sesion(mesa1.id, { iniciadaEn: new Date('2026-11-10T10:00:00Z') })
-    await fx.sesion(mesa1.id, { iniciadaEn: new Date('2026-11-10T12:00:00Z') })
     await fx.sesion(mesa2.id, { iniciadaEn: new Date('2026-11-10T11:00:00Z') })
     await fx.sesion(mesa3.id, { estado: 'cerrada', iniciadaEn: new Date('2026-11-10T09:00:00Z') })
     const pagoEn = (turnoCajaId: string, metodo: string, estado: string, monto: number, propina = 0) =>

@@ -313,7 +313,7 @@ function PedidoCard({ pedido }: { pedido: SesionActiva['pedidos'][0] }) {
           return (
             <div key={item.id}>
               <span style={{ fontSize: 14, color: '#374151', fontFamily: 'Inter,sans-serif' }}>
-                {item.cantidad}× {item.itemNombre}
+                {item.cantidadEditada ?? item.cantidad}× {item.itemNombre}
               </span>
               {item.modificaciones.length > 0 && (
                 <div style={{ paddingLeft: 12, marginTop: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
