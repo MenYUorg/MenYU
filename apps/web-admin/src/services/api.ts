@@ -135,16 +135,6 @@ export interface PreguntaFrecuenteInput {
   respuesta: string
 }
 
-export interface SesionResumen {
-  sesionId: string
-  mesaNumero: string
-  estado: 'activa' | 'efectivo_solicitado' | 'mp_pendiente' | 'cerrada'
-  total: number
-  pedidos: { id: string; total: number; estado: string }[]
-  pago?: { id: string; metodo: string; estado: string }
-  cerradaEn?: string
-}
-
 export interface MesaConQr {
   id: string
   restauranteId: string
@@ -333,11 +323,6 @@ export const api = {
     delete: (id: string) => req<void>('DELETE', `/mesas/${id}`),
     regenerarQr: (id: string) => req<MesaConQr>('POST', `/mesas/${id}/regenerar-qr`),
   },
-
-    pagos: {
-      listSesiones: (restauranteId: string) =>
-        req<SesionResumen[]>('GET', `/payments/sesiones?restauranteId=${encodeURIComponent(restauranteId)}`),
-    },
 
     sessions: {
       mesaActiva: (mesaId: string) =>

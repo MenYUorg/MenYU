@@ -4,6 +4,7 @@ import { runSerializableTransaction } from '../common/run-serializable-transacti
 import { PrismaService } from '../prisma/prisma.service'
 import { AppE2e, contar, contarReintentos, crearAppE2e, mostrarDistribucion } from '../test/app-e2e'
 import { FixtureDeCaja, marcadorDeLaCorrida } from '../test/fixture-de-caja'
+import { CierreService } from './cierre.service'
 import { MENSAJE_CAJA_NO_ABIERTA } from './movimientos.service'
 import { esOperacionSimultanea, MENSAJE_OPERACION_SIMULTANEA, MENSAJE_TURNO_CERRADO } from './conflictos'
 
@@ -208,6 +209,36 @@ describe('Movimientos y cierre del turno contra Postgres (e2e)', () => {
       cerradoEn: antes.cerradoEn,
       cerradoPorUsuarioId: antes.cerradoPorUsuarioId,
     })
+  })
+
+  it('3b. si falla la lectura de las mesas abiertas, de después del commit, el cierre sale 200 con avisos null, queda cerrado y un segundo cierre da 409', async () => {
+    const { caja, turnoId, apertura } = await restauranteConTurno(1000)
+    // Se hace fallar el método que arma el aviso y no `prisma.sesionMesa.findMany`: dentro de la transacción del cierre
+    // el service usa `tx` (otro cliente) y no lee sesionMesa, así que esto no puede hacer fallar el cierre en sí, solo la
+    // lectura posterior al commit. `llamadas` confirma que fue esa la que falló.
+    const service = api.obtener(CierreService) as unknown as { mesasAbiertas: (restauranteId: string) => Promise<unknown> }
+    const mesasAbiertas = jest.spyOn(service, 'mesasAbiertas').mockRejectedValueOnce(new Error('se cayó la lectura'))
+    // El warn del log no se espía acá: `contarReintentos()` (beforeAll) ya espía Logger.prototype.warn y un segundo spyOn
+    // le pisaría la implementación. Lo del log lo cubre el unitario de CierreService.
+
+    const res = await cerrar(owner, turnoId, [{ cajaId: caja, declarado: declarado(1000) }])
+
+    expect(mesasAbiertas).toHaveBeenCalledTimes(1)
+    expect(res.status).toBe(200)
+    expect(res.body.avisos).toEqual({ mesasAbiertas: null })
+    const turno = await prisma.turno.findUniqueOrThrow({ where: { id: turnoId } })
+    expect(turno.cerradoEn).toBeInstanceOf(Date)
+    expect(turno.cerradoPorUsuarioId).toBe(owner)
+    const arqueoAntes = await arqueoEnBase(apertura)
+    expect(Object.keys(arqueoAntes)).toHaveLength(4)
+
+    const otro = await cerrar(owner, turnoId, [{ cajaId: caja, declarado: declarado(999) }])
+    expect(otro.status).toBe(409)
+    expect(otro.body.message).toBe(MENSAJE_TURNO_CERRADO)
+    expect(await prisma.arqueoMetodo.count({ where: { turnoCajaId: apertura } })).toBe(4)
+    expect(await arqueoEnBase(apertura)).toEqual(arqueoAntes)
+    // Solo el espía de este caso: un restoreAllMocks deshace también el contarReintentos() del beforeAll de este archivo.
+    mesasAbiertas.mockRestore()
   })
 
   describe('4. validaciones contra la base real: 400 (nunca 500) y no se escribe nada', () => {

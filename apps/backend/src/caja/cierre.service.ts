@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { CAJA } from '../auth/roles-del-personal'
 import { AccesoService } from '../auth/supabase/acceso.service'
@@ -22,10 +22,13 @@ const MAXIMO = new Prisma.Decimal(MAX_MONTO)
 /**
  * Cerrar un turno (#357): cierra todas sus cajas juntas y guarda el arqueo de cada una (4 métodos: esperado, declarado y
  * diferencia), en una transacción serializable. El rol (el grupo CAJA del restaurante del turno) lo exige el service;
- * quién cierra sale de la cuenta. Las mesas abiertas se leen después del commit: son un aviso, no bloquean el cierre.
+ * quién cierra sale de la cuenta. Las mesas abiertas se leen después del commit: son un aviso, no bloquean el cierre, y si
+ * esa lectura falla el cierre igual responde 200 (con `mesasAbiertas: null`, "no se pudo saber"): el turno ya está cerrado.
  */
 @Injectable()
 export class CierreService {
+  private readonly logger = new Logger(CierreService.name)
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly acceso: AccesoService,
@@ -96,7 +99,22 @@ export class CierreService {
 
     // Después del commit y por fuera de la transacción: leerlas adentro haría abortar el cierre por un cobro que cierra
     // una sesión al mismo tiempo, y son solo un aviso.
-    return { ...cerrado, avisos: { mesasAbiertas: await this.mesasAbiertas(turno.restauranteId) } }
+    return { ...cerrado, avisos: { mesasAbiertas: await this.mesasAbiertasSinFallar(turno.restauranteId, turnoId) } }
+  }
+
+  /**
+   * El cierre ya se guardó: que falle esta lectura no puede dar un 500 (el usuario creería que no se cerró). Devuelve null,
+   * que el front muestra como "no se pudo comprobar si quedaron mesas abiertas". Al log va el tipo y el código del error,
+   * no su mensaje: el de Prisma trae los valores de la consulta.
+   */
+  private async mesasAbiertasSinFallar(restauranteId: string, turnoId: string) {
+    try {
+      return await this.mesasAbiertas(restauranteId)
+    } catch (err) {
+      const { name, code } = err as { name?: string; code?: string }
+      this.logger.warn(`El turno ${turnoId} se cerró, pero no se pudieron leer las mesas abiertas (${name ?? 'Error'}${code ? ` ${code}` : ''})`)
+      return null
+    }
   }
 
   /** Las mesas con una sesión activa, una vez cada una (con su sesión más antigua), de la más antigua a la más nueva. */

@@ -17,7 +17,7 @@ export class CierreController {
   @Personal()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cerrar el turno con el arqueo de sus cajas (OWNER, GERENTE y JEFE_SALON)' })
-  @ApiResponse({ status: 200, description: 'El turno cerrado, el arqueo de cada caja y las mesas que quedaron abiertas' })
+  @ApiResponse({ status: 200, description: 'El turno cerrado, el arqueo de cada caja y las mesas que quedaron abiertas (null si no se pudieron leer: el turno igual se cerró)' })
   @ApiResponse({ status: 400, description: 'Falta o sobra una caja, o el arqueo no entra en el máximo, o el body no es válido' })
   @ApiResponse({ status: 403, description: 'Sin el rol en el restaurante del turno' })
   @ApiResponse({ status: 404, description: 'Turno no encontrado' })
