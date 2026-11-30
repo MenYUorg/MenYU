@@ -11,6 +11,7 @@ import { puedeEditarPedidos, useNombreDelRol, useRestauranteId, useRolesActuales
 import { PageHeader } from '../../components/PageHeader'
 import { useComandas } from '../../hooks/useComandas'
 import { comandasListas } from '../../utils/comandasDeCocina'
+import { aplicarPedidoEditado } from '../../utils/pedidosDelKanban'
 import type { ComandaDeCocina } from '../../utils/comandasDeCocina'
 
 function getInitials(name?: string): string {
@@ -261,6 +262,10 @@ export function PedidosPage() {
         const next = [...prev]; next[idx] = pedido; return next
       })
     })
+    // Una edición (cantidades o anulación) la ven también los demás mozos, sin recargar.
+    socket.on('order:edited', (pedido: PedidoRico) => {
+      setPedidos((prev) => aplicarPedidoEditado(prev, pedido, ESTADOS))
+    })
     return () => { socket.disconnect(); socketRef.current = null }
   }, [restauranteId])
 
@@ -298,11 +303,7 @@ export function PedidosPage() {
 
   const handleEditDone = useCallback((updated: PedidoRico) => {
     setEditingPedido(null)
-    if (updated.estado === 'anulado' || !ESTADOS.includes(updated.estado as EstadoPedido)) {
-      setPedidos((prev) => prev.filter((p) => p.id !== updated.id))
-    } else {
-      setPedidos((prev) => prev.map((p) => p.id === updated.id ? updated : p))
-    }
+    setPedidos((prev) => aplicarPedidoEditado(prev, updated, ESTADOS))
   }, [])
 
   const byEstado = (estado: EstadoPedido) =>
