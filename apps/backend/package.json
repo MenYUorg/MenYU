@@ -2,13 +2,11 @@
   "name": "@menyu/api",
   "version": "0.0.1",
   "private": true,
-  "prisma": {
-    "seed": "ts-node --transpile-only prisma/seed.ts"
-  },
   "scripts": {
     "build": "prisma generate && nest build",
     "dev": "nest start --watch",
     "start": "node dist/main",
+    "seed": "prisma db seed",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
