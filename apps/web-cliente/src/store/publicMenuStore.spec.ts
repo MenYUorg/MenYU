@@ -106,6 +106,120 @@ describe('publicMenuStore', () => {
     })
   })
 
+  // B-35: actualizar la carta que se está mirando
+  describe('actualizarMenu', () => {
+    const actualizar = () => usePublicMenuStore.getState().actualizarMenu('rest-1')
+
+    it('reemplaza la carta sin pasar por la carga y corrige los precios del carrito', async () => {
+      const nueva = menuDe('rest-1', 'Nueva')
+      const repreciar = vi.spyOn(useCarritoStore.getState(), 'repreciar')
+      usePublicMenuStore.setState({ menu: menuDe('rest-1') })
+      const { promesa, resolver } = pendiente<MenuPublico>()
+      publico.mockReturnValue(promesa)
+
+      const vuelta = actualizar()
+      expect(usePublicMenuStore.getState().loading).toBe(false)
+      resolver(nueva)
+
+      await expect(vuelta).resolves.toBe(true)
+      expect(usePublicMenuStore.getState().menu).toBe(nueva)
+      expect(repreciar).toHaveBeenCalledWith(nueva)
+      repreciar.mockRestore()
+    })
+
+    it('sin conexión conserva la que estaba', async () => {
+      const vieja = menuDe('rest-1')
+      usePublicMenuStore.setState({ menu: vieja })
+      publico.mockRejectedValue(new Error('sin conexión'))
+
+      await expect(actualizar()).resolves.toBe(false)
+
+      expect(usePublicMenuStore.getState()).toMatchObject({ menu: vieja, error: null })
+    })
+
+    it('un 404 (el restaurante se dio de baja) sí saca la carta', async () => {
+      usePublicMenuStore.setState({ menu: menuDe('rest-1') })
+      publico.mockRejectedValue(new ApiError('Restaurante no encontrado', 404))
+
+      await expect(actualizar()).resolves.toBe(false)
+
+      expect(usePublicMenuStore.getState()).toMatchObject({ menu: null, error: 'Restaurante no encontrado', errorStatus: 404 })
+    })
+
+    it('de dos avisos seguidos queda la respuesta del último, llegue cuando llegue', async () => {
+      usePublicMenuStore.setState({ menu: menuDe('rest-1') })
+      const primero = pendiente<MenuPublico>()
+      const segundo = pendiente<MenuPublico>()
+      publico.mockReturnValueOnce(primero.promesa).mockReturnValueOnce(segundo.promesa)
+
+      const uno = actualizar()
+      const dos = actualizar()
+      segundo.resolver(menuDe('rest-1', 'Última'))
+      primero.resolver(menuDe('rest-1', 'Anterior'))
+      await Promise.all([uno, dos])
+
+      expect(usePublicMenuStore.getState().menu?.restaurante.nombre).toBe('Última')
+    })
+
+    it('si mientras tanto se pasó a otro restaurante, la respuesta se descarta', async () => {
+      usePublicMenuStore.setState({ menu: menuDe('rest-1') })
+      const { promesa, resolver } = pendiente<MenuPublico>()
+      publico.mockReturnValueOnce(promesa).mockResolvedValueOnce(menuDe('rest-2'))
+
+      const vuelta = actualizar()
+      await usePublicMenuStore.getState().fetchMenu('rest-2')
+      resolver(menuDe('rest-1', 'Tarde'))
+
+      await expect(vuelta).resolves.toBe(false)
+      expect(usePublicMenuStore.getState().menu?.restaurante.id).toBe('rest-2')
+    })
+
+    it('un pedido anterior que llega después no pisa la carta actualizada', async () => {
+      usePublicMenuStore.setState({ menu: menuDe('rest-1') })
+      const anterior = pendiente<MenuPublico>()
+      publico.mockReturnValueOnce(anterior.promesa).mockResolvedValueOnce(menuDe('rest-1', 'Nueva'))
+
+      const carga = usePublicMenuStore.getState().fetchMenu('rest-1')
+      await actualizar()
+      anterior.resolver(menuDe('rest-1', 'Vieja'))
+      await carga
+
+      expect(usePublicMenuStore.getState()).toMatchObject({ loading: false, error: null })
+      expect(usePublicMenuStore.getState().menu?.restaurante.nombre).toBe('Nueva')
+    })
+
+    it('mirando la carta de otro restaurante no la saca ni pide nada', async () => {
+      const otra = menuDe('rest-2')
+      usePublicMenuStore.setState({ menu: otra })
+
+      await expect(actualizar()).resolves.toBe(false)
+
+      expect(publico).not.toHaveBeenCalled()
+      expect(usePublicMenuStore.getState().menu).toBe(otra)
+    })
+
+    it('no interrumpe la carga de la carta de otro restaurante', async () => {
+      const deOtro = pendiente<MenuPublico>()
+      publico.mockReturnValueOnce(deOtro.promesa)
+      const carga = usePublicMenuStore.getState().fetchMenu('rest-2')
+
+      await expect(actualizar()).resolves.toBe(false)
+      deOtro.resolver(menuDe('rest-2'))
+      await carga
+
+      expect(publico).toHaveBeenCalledTimes(1)
+      expect(usePublicMenuStore.getState().menu?.restaurante.id).toBe('rest-2')
+    })
+
+    it('sin una carta de ese restaurante la pide como siempre', async () => {
+      publico.mockResolvedValue(menuDe('rest-1'))
+
+      await expect(actualizar()).resolves.toBe(true)
+
+      expect(usePublicMenuStore.getState().menu?.restaurante.id).toBe('rest-1')
+    })
+  })
+
   describe('fetchMenu', () => {
     it('guarda el menú que devuelve el backend', async () => {
       const menu = crearMenu({ categorias: [conCategoria(crearPlato())] })

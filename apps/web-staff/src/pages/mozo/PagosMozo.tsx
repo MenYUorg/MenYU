@@ -175,15 +175,25 @@ export function PagosMozo() {
       )
     })
 
-    const unsubCobrada = socketService.onSesionCobrada(({ sesionId }) => {
-      setSesionesActivas((prev) => prev.filter((s) => s.id !== sesionId))
+    // Cobrada o cerrada a mano, la mesa deja de estar pendiente
+    const sacar = ({ sesionId }: { sesionId: string }) => setSesionesActivas((prev) => prev.filter((s) => s.id !== sesionId))
+    const unsubCobrada = socketService.onSesionCobrada(sacar)
+    const unsubCerrada = socketService.onSesionCerrada(sacar)
+    const unsubAbierta = socketService.onSesionAbierta(() => { void fetchActivas() })
+    // Lo que pasó durante un corte no vuelve a llegar: se pide de nuevo (B-26)
+    const unsubReconectado = socketService.onReconectado(() => {
+      void fetchActivas()
+      void cargarCajas(restauranteId)
     })
 
     return () => {
       unsubQuiere()
       unsubCobrada()
+      unsubCerrada()
+      unsubAbierta()
+      unsubReconectado()
     }
-  }, [restauranteId])
+  }, [restauranteId, fetchActivas, cargarCajas])
 
   function abrirModal(sesion: SesionActivaItem) {
     if (restauranteId) void cargarCajas(restauranteId)

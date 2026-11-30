@@ -357,6 +357,10 @@ export function GerenceMesasPage() {
 
   const mesasRef    = useRef<MesaConQr[]>([])
   const sesionesRef = useRef<Map<string, SesionActiva>>(new Map())
+  // Cada lectura de las mesas lleva un número: si dos se cruzan (o se cambia de restaurante), la anterior se descarta
+  const ultimaLectura = useRef(0)
+  // La mesa que ya se abrió por `?mesaId`: la lista se vuelve a pedir y no tiene que reabrirla después de volver a la grilla
+  const mesaDeLaUrlAbierta = useRef<string | null>(null)
   useEffect(() => { mesasRef.current = mesas },       [mesas])
   useEffect(() => { sesionesRef.current = sesiones }, [sesiones])
 
@@ -391,16 +395,18 @@ export function GerenceMesasPage() {
 
   const cargarMesas = useCallback(async () => {
     if (!selectedRestauranteId) return
+    const lectura = ++ultimaLectura.current
     setLoading(true); setError(null)
     try {
       const data = await api.mesas.list(selectedRestauranteId)
+      if (lectura !== ultimaLectura.current) return
       setMesas(data)
       mesasRef.current = data
       await cargarSesiones(data.filter((m) => m.estado === 'ocupada'))
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error al cargar mesas')
+      if (lectura === ultimaLectura.current) setError(e instanceof Error ? e.message : 'Error al cargar mesas')
     } finally {
-      setLoading(false)
+      if (lectura === ultimaLectura.current) setLoading(false)
     }
   }, [selectedRestauranteId, cargarSesiones])
 
@@ -410,15 +416,37 @@ export function GerenceMesasPage() {
     void cargarMesas()
   }, [cargarMesas])
 
+  // Las mesas de nuevo, sin el "Cargando mesas...": para lo que cambia con la pantalla abierta (una mesa que se abre, el sondeo
+  // y la vuelta de un corte, B-26 y B-27). Si falla queda lo que se veía y lo reintenta el próximo sondeo.
+  const refrescarMesas = useCallback(async () => {
+    if (!selectedRestauranteId) return
+    const lectura = ++ultimaLectura.current
+    try {
+      const data = await api.mesas.list(selectedRestauranteId)
+      if (lectura !== ultimaLectura.current) return
+      setMesas(data)
+      mesasRef.current = data
+      setError(null)
+      const ocupadas = data.filter((m) => m.estado === 'ocupada')
+      setSesiones((prev) => new Map([...prev].filter(([mesaId]) => ocupadas.some((m) => m.id === mesaId))))
+      await cargarSesiones(ocupadas)
+    } catch (e) {
+      // Queda lo que se veía; solo si todavía no había nada se dice el error
+      if (lectura === ultimaLectura.current && mesasRef.current.length === 0) {
+        setError(e instanceof Error ? e.message : 'Error al cargar mesas')
+      }
+    } finally {
+      // Si esta lectura le ganó a la primera, la carga termina acá
+      if (lectura === ultimaLectura.current) setLoading(false)
+    }
+  }, [selectedRestauranteId, cargarSesiones])
+
   // Polling 30 s
   useEffect(() => {
     if (!selectedRestauranteId) return
-    const id = setInterval(() => {
-      const ocupadas = mesasRef.current.filter((m) => m.estado === 'ocupada')
-      if (ocupadas.length > 0) void cargarSesiones(ocupadas)
-    }, 30_000)
+    const id = setInterval(() => { void refrescarMesas() }, 30_000)
     return () => clearInterval(id)
-  }, [selectedRestauranteId, cargarSesiones])
+  }, [selectedRestauranteId, refrescarMesas])
 
   // WebSocket
   useEffect(() => {
@@ -428,9 +456,16 @@ export function GerenceMesasPage() {
       transports: ['websocket'],
       auth: authDelSocket,
     })
+    let yaConecto = false
     socket.on('connect', () => {
       socket.emit('mozo:join', { restauranteId: selectedRestauranteId })
+      // Al volver de un corte, lo que pasó en el medio no vuelve a llegar: se pide de nuevo
+      if (yaConecto) void refrescarMesas()
+      yaConecto = true
     })
+    socket.on('sesion:abierta', () => { void refrescarMesas() })
+    // El llamado pendiente de cada mesa sale de su sesión
+    socket.on('waiter:attended', () => { void cargarSesiones(mesasRef.current.filter((m) => m.estado === 'ocupada')) })
     socket.on('waiter:called', (data: { llamadoId: string; sesionId: string; mesaNumero: string; motivo: string }) => {
       setSesiones((prev) => {
         const next = new Map(prev)
@@ -459,9 +494,11 @@ export function GerenceMesasPage() {
       })
     }
     socket.on('sesion:cerrada', onSesionCerrada)
+    // Cobrar la mesa también la libera, y avisa con otro evento
+    socket.on('sesion:cobrada', onSesionCerrada)
     socket.on('session:closed', onSesionCerrada)
     return () => { socket.disconnect() }
-  }, [selectedRestauranteId])
+  }, [selectedRestauranteId, refrescarMesas, cargarSesiones])
 
   const handleCerrarSesion = async () => {
     if (!mesaSeleccionada) return
@@ -491,9 +528,11 @@ export function GerenceMesasPage() {
 
   useEffect(() => {
     const mesaIdParam = searchParams.get('mesaId')
-    if (!mesaIdParam || mesas.length === 0 || mesaSeleccionada) return
+    if (!mesaIdParam || mesas.length === 0 || mesaSeleccionada || mesaDeLaUrlAbierta.current === mesaIdParam) return
     const mesa = mesas.find((m) => m.id === mesaIdParam)
-    if (mesa) setMesaSeleccionada(mesa)
+    if (!mesa) return
+    mesaDeLaUrlAbierta.current = mesaIdParam
+    setMesaSeleccionada(mesa)
   }, [mesas, searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalOcupadas  = useMemo(() => mesas.filter((m) => m.estado === 'ocupada').length, [mesas])

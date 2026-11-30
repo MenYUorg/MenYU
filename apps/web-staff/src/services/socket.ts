@@ -2,6 +2,7 @@ import { io, Socket } from 'socket.io-client'
 import { authDelSocket, logout } from '@menyu/auth-client'
 import type { Pedido } from '@menyu/types'
 import { urlDelSocket } from '@menyu/ui/socket'
+import { vigilarConexion } from '../utils/conexion'
 
 const WS_URL = urlDelSocket(import.meta.env.VITE_WS_URL, import.meta.env.VITE_API_URL) ?? ''
 
@@ -12,6 +13,9 @@ let socket: Socket | null = null
 let restauranteDeLaSala: string | null = null
 /** Con qué eventos se entró: al reconectar hay que volver a entrar con todos (mozo y cocina pueden estar los dos). */
 const eventosDeLaSala = new Set<EventoDeSala>()
+/** Quiénes quieren saber que la conexión volvió después de un corte (B-26): vuelven a pedir sus datos. */
+const alReconectar = new Set<() => void>()
+let dejarDeVigilar: (() => void) | null = null
 
 function getSocket(): Socket {
   if (!socket) {
@@ -23,12 +27,16 @@ function getSocket(): Socket {
       if (!restauranteDeLaSala) return
       for (const evento of eventosDeLaSala) nuevo.emit(evento, { restauranteId: restauranteDeLaSala })
     })
+    // Después del oyente de arriba: primero se vuelve a entrar a la sala y recién después las pantallas piden los datos.
+    dejarDeVigilar = vigilarConexion(nuevo, () => alReconectar.forEach((cb) => cb()))
     socket = nuevo
   }
   return socket
 }
 
 export function disconnect() {
+  dejarDeVigilar?.()
+  dejarDeVigilar = null
   socket?.disconnect()
   socket = null
   restauranteDeLaSala = null
@@ -70,6 +78,35 @@ export function joinRestauranteComoCocina(restauranteId: string) {
  * primero a `joinRestaurante*` y después a los `on*`, en el mismo efecto y con `restauranteId` en sus dependencias:
  * así, al cambiar de sala, se vuelve a enganchar a la conexión nueva en lugar de quedar escuchando una descartada.
  */
+
+/** Cuando la conexión vuelve después de un corte: lo que pasó en el medio se perdió y hay que pedirlo de nuevo. */
+export function onReconectado(cb: () => void) {
+  alReconectar.add(cb)
+  return () => {
+    alReconectar.delete(cb)
+  }
+}
+
+/** Otro mozo atendió un llamado. */
+export function onLlamadoAtendido(cb: (data: { llamadoId: string; sesionId: string }) => void) {
+  const s = getSocket()
+  s.on('waiter:attended', cb)
+  return () => s.off('waiter:attended', cb)
+}
+
+/** Se cerró una mesa a mano (sus llamados ya no cuentan). */
+export function onSesionCerrada(cb: (data: { sesionId: string }) => void) {
+  const s = getSocket()
+  s.on('sesion:cerrada', cb)
+  return () => s.off('sesion:cerrada', cb)
+}
+
+/** Se abrió una mesa. */
+export function onSesionAbierta(cb: (data: { sesionId: string; mesaId: string }) => void) {
+  const s = getSocket()
+  s.on('sesion:abierta', cb)
+  return () => s.off('sesion:abierta', cb)
+}
 
 export function onMozoCalled(cb: (data: { llamadoId: string; sesionId: string; mesaNumero: string; motivo: string }) => void) {
   const s = getSocket()

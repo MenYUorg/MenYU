@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { RequireAuth, tieneAcceso, usePerfil } from '@menyu/auth-client'
+import { AvisoSinConexion } from './components/AvisoSinConexion'
 import { MozoNotifications } from './components/MozoNotifications'
 import { cerrarSesion } from './services/socket'
 import {
@@ -120,6 +121,7 @@ function StaffRedirect() {
 export function App() {
   return (
     <BrowserRouter>
+      <AvisoSinConexion />
       {/* Sin sesión va a web-auth; con una cuenta sin acceso a esta app, web-auth la manda a la suya (sin loop). */}
       <RequireAuth puedeEntrar={(perfil) => tieneAcceso(perfil, 'staff')} cargando={<Loader />}>
         <Suspense fallback={<Loader />}>

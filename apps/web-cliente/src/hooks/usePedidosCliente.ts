@@ -46,12 +46,14 @@ export function usePedidosCliente() {
     setLoading(true)
     setError(null)
 
-    api.orders
-      .list(jwt)
-      .then((data) => {
-        setPedidos(data as PedidoCliente[])
-        setLoading(false)
-      })
+    // Con otro token (otra mesa), una respuesta que llega tarde no pisa la lista nueva
+    let vigente = true
+    const pedir = () => api.orders.list(jwt).then((data) => {
+      if (vigente) setPedidos(data as PedidoCliente[])
+    })
+
+    pedir()
+      .then(() => setLoading(false))
       .catch((e: unknown) => {
         setError(e instanceof Error ? e.message : 'Error al cargar pedidos')
         setLoading(false)
@@ -62,8 +64,21 @@ export function usePedidosCliente() {
     // El JWT de la mesa viaja en el handshake (`auth`) y el gateway lo verifica al unirse a la sala.
     const socket = io(`${WS_BASE}/ws`, { transports: ['websocket'], auth: { token: jwt } })
 
+    let yaConecto = false
     socket.on('connect', () => {
       socket.emit('session:join', { restauranteId })
+      // Al volver de un corte, lo que pasó en el medio no vuelve a llegar. Si falla queda lo que se veía.
+      if (yaConecto) pedir().then(() => setError(null)).catch(() => {})
+      yaConecto = true
+    })
+
+    // Un pedido de la mesa que no estaba (lo hizo otra persona o lo cargó el mozo) se suma al final
+    const poner = (pedido: PedidoCliente) =>
+      setPedidos((prev) =>
+        prev.some((p) => p.id === pedido.id) ? prev.map((p) => (p.id === pedido.id ? pedido : p)) : [...prev, pedido],
+      )
+    socket.on('order:new', (pedido: PedidoCliente) => {
+      if (pedido.sesionId === sesionId) poner(pedido)
     })
 
     socket.on('order:updated', (pedido: PedidoCliente) => {
@@ -78,10 +93,11 @@ export function usePedidosCliente() {
         ].filter(Boolean)
         if (anuncios.length > 0) anunciar(anuncios.join('. '))
       }
-      setPedidos((prev) => prev.map((p) => (p.id === pedido.id ? pedido : p)))
+      poner(pedido)
     })
 
     return () => {
+      vigente = false
       socket.disconnect()
     }
   }, [jwt, sesionId, restauranteId])

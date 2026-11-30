@@ -166,6 +166,29 @@ describe('PedidosPage', () => {
       recibir('order:updated', { ...nuevo, estado: 'entregado' })
       expect(screen.queryByText('Mesa 4')).not.toBeInTheDocument()
     })
+
+    // B-30: una edición que no cierra el pedido llega solo por este evento
+    it('"order:edited" actualiza la tarjeta; si el pedido quedó anulado, sale del tablero', async () => {
+      await abrir()
+
+      recibir('order:edited', { ...PENDIENTE, items: [{ ...PENDIENTE.items[0], cantidadEditada: 1 }, PENDIENTE.items[1]] })
+      expect(within(tarjeta('1')).getByText('Pendiente · Editado')).toBeInTheDocument()
+      expect(screen.getAllByText('Mesa 1')).toHaveLength(1)
+
+      recibir('order:edited', { ...EN_PREP, estado: 'anulado' })
+      expect(screen.queryByText('Mesa 2')).not.toBeInTheDocument()
+    })
+
+    // B-26: tras un corte, la pantalla quedaba con los pedidos viejos
+    it('al volver de un corte vuelve a pedir los pedidos; la primera conexión no', async () => {
+      await abrir()
+      recibir('connect')
+      expect(listar).toHaveBeenCalledTimes(3)
+
+      await act(async () => { socket.handlers.get('connect')!() })
+
+      expect(listar).toHaveBeenCalledTimes(6)
+    })
   })
 
   describe('avanzar y entregar', () => {

@@ -36,11 +36,17 @@ vi.mock('../../services/api', () => ({
 const alLlamar: { fn?: (d: { llamadoId: string; sesionId: string; mesaNumero: string; motivo: string }) => void } = {}
 const alActualizar: { fn?: (p: Pedido) => void } = {}
 const desuscribir = { llamado: vi.fn(), pedido: vi.fn() }
+const otros: { volvio?: () => void; atendido?: (d: { llamadoId: string }) => void; cerrada?: (d: { sesionId: string }) => void; cobrada?: (d: { sesionId: string }) => void; editado?: (p: Pedido) => void } = {}
 vi.mock('../../services/socket', () => ({
   joinRestauranteComoMozo: vi.fn(),
   cerrarSesion: vi.fn(),
   onMozoCalled: vi.fn((fn) => { alLlamar.fn = fn; return desuscribir.llamado }),
   onPedidoActualizado: vi.fn((fn) => { alActualizar.fn = fn; return desuscribir.pedido }),
+  onReconectado: vi.fn((fn) => { otros.volvio = fn; return vi.fn() }),
+  onLlamadoAtendido: vi.fn((fn) => { otros.atendido = fn; return vi.fn() }),
+  onSesionCerrada: vi.fn((fn) => { otros.cerrada = fn; return vi.fn() }),
+  onSesionCobrada: vi.fn((fn) => { otros.cobrada = fn; return vi.fn() }),
+  onPedidoEditado: vi.fn((fn) => { otros.editado = fn; return vi.fn() }),
 }))
 
 const llamadosApi = vi.mocked(api.waiterCalls)
@@ -352,5 +358,75 @@ describe('MozoPanel', () => {
       expect(screen.queryByText('Caja')).not.toBeInTheDocument()
       expect(screen.queryByText('Turno, cajas y mesas por mozo')).not.toBeInTheDocument()
     })
+  })
+})
+
+// B-26 y B-32 de docs/calidad/revision-bugs: el panel solo agregaba tarjetas de llamados y nunca las sacaba (atendidas por otro,
+// de mesas cerradas o reemplazadas por el pedido de cuenta), y no se enteraba de lo que pasaba durante un corte.
+describe('MozoPanel: los llamados y pedidos se mantienen al día', () => {
+  const entra = (llamadoId: string, mesaNumero: string, motivo = 'general') =>
+    act(() => { alLlamar.fn!({ llamadoId, sesionId: `ses-${mesaNumero}`, mesaNumero, motivo }) })
+
+  async function abrirCon(llamados: WaiterCallRico[], listos: PedidoRico[] = []) {
+    llamadosApi.getAll.mockResolvedValue(llamados)
+    pedidosApi.getByRestaurante.mockResolvedValue(listos)
+    abrir()
+    await vi.waitFor(() => expect(llamadosApi.getAll).toHaveBeenCalled())
+    await act(async () => {})
+  }
+  const tarjetas = (mesaNumero: string) => screen.queryAllByText(new RegExp(`Mesa ${mesaNumero}\\b`))
+
+  it('el que atendió otro mozo desaparece', async () => {
+    await abrirCon([llamado('ll-1', '3', 'general', 1)])
+    expect(tarjetas('3').length).toBe(1)
+
+    act(() => { otros.atendido!({ llamadoId: 'll-1' }) })
+
+    expect(tarjetas('3')).toHaveLength(0)
+  })
+
+  it.each(['cerrada', 'cobrada'] as const)('los de una mesa %s desaparecen', async (comoTermino) => {
+    await abrirCon([llamado('ll-1', '3', 'general', 1), llamado('ll-2', '4', 'general', 1)])
+
+    act(() => { otros[comoTermino]!({ sesionId: 'ses-3' }) })
+
+    expect(tarjetas('3')).toHaveLength(0)
+    expect(tarjetas('4').length).toBe(1)
+  })
+
+  it('el mismo llamado que llega dos veces no se duplica', async () => {
+    await abrirCon([])
+
+    entra('ll-9', '5')
+    entra('ll-9', '5')
+
+    expect(tarjetas('5').length).toBe(1)
+  })
+
+  it('el pedido de cuenta reemplaza los llamados anteriores de esa mesa (el backend los borra)', async () => {
+    await abrirCon([llamado('ll-1', '3', 'general', 1)])
+
+    entra('ll-2', '3', 'pedir_cuenta')
+
+    expect(tarjetas('3').length).toBe(1)
+    expect(screen.getByText(/Pedir cuenta/)).toBeInTheDocument()
+  })
+
+  it('al recuperar la conexión vuelve a pedir los llamados y los pedidos listos', async () => {
+    await abrirCon([])
+
+    await act(async () => { otros.volvio!() })
+
+    expect(llamadosApi.getAll).toHaveBeenCalledTimes(2)
+    expect(pedidosApi.getByRestaurante).toHaveBeenCalledTimes(2)
+  })
+
+  it('un pedido listo que anulan con una edición sale de la lista', async () => {
+    await abrirCon([], [pedidoListo('ped-1', '7', 2)])
+    expect(tarjetas('7').length).toBeGreaterThan(0)
+
+    act(() => { otros.editado!({ ...pedidoListo('ped-1', '7', 2), estado: 'anulado' } as unknown as Pedido) })
+
+    expect(tarjetas('7')).toHaveLength(0)
   })
 })

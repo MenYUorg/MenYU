@@ -179,3 +179,74 @@ describe('usePedidosCliente: cuando cocina cambia un pedido (se anuncia al lecto
     expect(mensaje()).toBe('Tu pedido de Hamburguesa doble está listo para servir')
   })
 })
+
+// B-33 y B-26: los pedidos nuevos de la mesa (otro comensal, el mozo) no aparecían, y tras un corte quedaba lo viejo
+describe('usePedidosCliente: lo que se suma o se perdió', () => {
+  const pedido = (id: string, sesionId = 'ses-1'): PedidoCliente => ({
+    id,
+    sesionId,
+    estado: 'pendiente',
+    createdAt: '2026-10-18T20:00:00',
+    items: [{ id: `${id}-i`, cantidad: 1, item: { nombre: 'Flan' } }],
+  })
+
+  async function conUnPedido() {
+    useSessionStore.setState({ jwt: 'jwt-de-mesa', sesionId: 'ses-1', restauranteId: 'rest-1' })
+    vi.mocked(api.orders.list).mockResolvedValue([pedido('ped-1')] as never)
+    const hook = renderHook(() => usePedidosCliente())
+    await waitFor(() => expect(hook.result.current.pedidos).toHaveLength(1))
+    const manejador = (evento: string) => socketFalso.on.mock.calls.find(([nombre]) => nombre === evento)![1] as (dato?: unknown) => void
+    return {
+      ...hook,
+      llega: (evento: string, dato?: unknown) => act(async () => { manejador(evento)(dato) }),
+      ids: () => hook.result.current.pedidos.map((p) => p.id),
+    }
+  }
+
+  it('un pedido nuevo de la mesa se suma al final, una sola vez', async () => {
+    const { llega, ids } = await conUnPedido()
+
+    await llega('order:new', pedido('ped-2'))
+    await llega('order:new', pedido('ped-2'))
+
+    expect(ids()).toEqual(['ped-1', 'ped-2'])
+  })
+
+  it('el de otra sesión no', async () => {
+    const { llega, ids } = await conUnPedido()
+
+    await llega('order:new', pedido('ped-2', 'otra-sesion'))
+
+    expect(ids()).toEqual(['ped-1'])
+  })
+
+  it('un cambio de un pedido de la mesa que no estaba en la lista lo suma', async () => {
+    const { llega, ids } = await conUnPedido()
+
+    await llega('order:updated', pedido('ped-3'))
+
+    expect(ids()).toEqual(['ped-1', 'ped-3'])
+  })
+
+  it('al volver de un corte pide de nuevo los pedidos; la primera conexión no', async () => {
+    const { llega, ids } = await conUnPedido()
+    await llega('connect')
+    expect(api.orders.list).toHaveBeenCalledTimes(1)
+    vi.mocked(api.orders.list).mockResolvedValue([pedido('ped-1'), pedido('ped-2')] as never)
+
+    await llega('connect')
+
+    expect(ids()).toEqual(['ped-1', 'ped-2'])
+  })
+
+  it('si al volver no puede pedirlos, queda lo que se veía y sin error', async () => {
+    const { llega, ids, result } = await conUnPedido()
+    await llega('connect')
+    vi.mocked(api.orders.list).mockRejectedValue(new Error('caído'))
+
+    await llega('connect')
+
+    expect(ids()).toEqual(['ped-1'])
+    expect(result.current.error).toBeNull()
+  })
+})

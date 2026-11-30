@@ -46,7 +46,8 @@ function crearTx() {
     itemMenu: { findFirst: jest.fn().mockResolvedValue(ITEM) },
     itemIngrediente: { findUnique: jest.fn().mockResolvedValue(ingrediente()) },
     pedido: { create: jest.fn().mockResolvedValue({ id: 'ped-1' }), update: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ estado: 'pendiente', items: [] }) },
-    pedidoItem: { update: jest.fn(), updateMany: jest.fn() },
+    // `findMany`: las líneas que NO vienen en una edición que deja en 0 las que vienen (para saber si el pedido queda anulado)
+    pedidoItem: { update: jest.fn(), updateMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn(),
     pedidoEdicion: { create: jest.fn() },
   }
@@ -605,10 +606,52 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
 
     it('si un ítem queda en 0 pero otro sigue, el pedido no se anula', async () => {
       prisma.pedido.findUnique.mockResolvedValueOnce(pedido()).mockResolvedValueOnce({ id: 'ped-1', ediciones: [] })
+      tx.pedidoItem.findMany.mockResolvedValue([{ cantidad: 3, cantidadEditada: 1 }]) // el otro plato sigue en 1
 
       await service.editarPedido('ped-1', edicion([{ pedidoItemId: 'pi-1', cantidadNueva: 0 }]), MOZO)
 
       expect(tx.pedido.update).not.toHaveBeenCalled()
+    })
+
+    // B-29 de docs/calidad/revision-bugs: antes el pedido se anulaba solo si TODAS las líneas venían en la misma edición. Anulando
+    // un plato en una edición y el otro en otra, quedaba "listo" (o "pendiente") sin ningún plato, y el comensal no lo veía anulado.
+    describe('anulación en dos ediciones (B-29)', () => {
+      const conElPrimeroYaAnulado = (estado: string) =>
+        pedido({
+          estado,
+          items: [
+            { id: 'pi-1', cantidad: 2, cantidadEditada: 0, precioUnitario: 1000, item: { nombre: 'Milanesa' } },
+            { id: 'pi-2', cantidad: 3, cantidadEditada: 1, precioUnitario: 500, item: { nombre: 'Agua' } },
+          ],
+        })
+
+      it.each(['pendiente', 'en_preparacion', 'listo'])(
+        'al anular el último plato que quedaba de un pedido %s, queda anulado (no listo ni vacío)',
+        async (estado) => {
+          prisma.pedido.findUnique.mockResolvedValueOnce(conElPrimeroYaAnulado(estado)).mockResolvedValueOnce({ id: 'ped-1', ediciones: [] })
+          tx.pedidoItem.findMany.mockResolvedValue([{ cantidad: 2, cantidadEditada: 0 }]) // el otro ya estaba anulado
+          tx.pedido.findUniqueOrThrow.mockResolvedValue({ estado, items: [] })
+
+          await service.editarPedido('ped-1', edicion([{ pedidoItemId: 'pi-2', cantidadNueva: 0 }]), MOZO)
+
+          expect(tx.pedido.update).toHaveBeenCalledTimes(1)
+          expect(tx.pedido.update).toHaveBeenCalledWith({ where: { id: 'ped-1' }, data: { estado: 'anulado' } })
+          // Y se mira solo lo que no vino en la edición
+          expect(tx.pedidoItem.findMany).toHaveBeenCalledWith({
+            where: { pedidoId: 'ped-1', id: { notIn: ['pi-2'] } },
+            select: { cantidad: true, cantidadEditada: true },
+          })
+        },
+      )
+
+      it('si lo que se edita no queda en 0, no hace falta mirar el resto y no se anula', async () => {
+        prisma.pedido.findUnique.mockResolvedValueOnce(pedido()).mockResolvedValueOnce({ id: 'ped-1', ediciones: [] })
+
+        await service.editarPedido('ped-1', edicion([{ pedidoItemId: 'pi-1', cantidadNueva: 1 }]), MOZO)
+
+        expect(tx.pedidoItem.findMany).not.toHaveBeenCalled()
+        expect(tx.pedido.update).not.toHaveBeenCalled()
+      })
     })
 
     describe('cierre automático de un pedido en preparación al que no le queda nada pendiente (#344)', () => {
@@ -624,6 +667,8 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
 
       beforeEach(() => {
         prisma.pedido.findUnique.mockResolvedValueOnce(EN_PREPARACION()).mockResolvedValueOnce({ id: 'ped-1', ediciones: [] })
+        // Se edita pi-1 a 0 y queda otro plato vigente: el pedido no se anula, solo puede cerrarse
+        tx.pedidoItem.findMany.mockResolvedValue([{ cantidad: 1, cantidadEditada: null }])
       })
 
       it('si eliminar lo único que faltaba deja todo lo vigente listo, el pedido pasa a listo y se avisa como actualizado', async () => {
@@ -678,6 +723,7 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
 
       it('si la edición anula el pedido no lo cierra: queda anulado', async () => {
         despuesDeEditar('en_preparacion', [])
+        tx.pedidoItem.findMany.mockResolvedValue([]) // vienen los dos: no queda ninguno afuera
 
         await service.editarPedido(
           'ped-1',

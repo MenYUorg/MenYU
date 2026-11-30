@@ -76,7 +76,8 @@ describe('SessionsService.open: límite de intentos fallidos', () => {
         SessionsService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: JwtService, useValue: { sign: jest.fn().mockReturnValue('jwt'), verify: jest.fn() } },
-        { provide: MenyuGateway, useValue: {} },
+        // Abrir una mesa avisa al salón (B-27)
+        { provide: MenyuGateway, useValue: { emitSesionAbierta: jest.fn() } },
         { provide: DivisionService, useValue: {} },
         { provide: AccesoService, useValue: {} },
         { provide: CuentaDeClienteService, useValue: {} },

@@ -509,9 +509,17 @@ export class PedidosService {
         })
       }
 
+      // Anulado si después de esta edición no queda NINGÚN plato vigente, también si los demás se habían anulado en una edición
+      // anterior (B-29: antes solo si venían todos en esta, y el pedido quedaba "listo" o "pendiente" sin platos). Los que no
+      // vienen en la edición se leen acá, con el pedido bloqueado.
       const todosAnulados =
         dto.ediciones.every((e) => e.cantidadNueva === 0) &&
-        pedido.items.every((item) => dto.ediciones.some((e) => e.pedidoItemId === item.id))
+        (
+          await tx.pedidoItem.findMany({
+            where: { pedidoId: id, id: { notIn: dto.ediciones.map((e) => e.pedidoItemId) } },
+            select: { cantidad: true, cantidadEditada: true },
+          })
+        ).every((item) => (item.cantidadEditada ?? item.cantidad) === 0)
 
       if (todosAnulados) {
         await tx.pedido.update({ where: { id }, data: { estado: 'anulado' } })

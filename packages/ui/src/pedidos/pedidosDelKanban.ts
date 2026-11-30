@@ -1,5 +1,5 @@
 /**
- * El pedido de un `order:edited` (o de la respuesta de la edición) aplicado a la lista del kanban del mozo.
+ * El pedido de un `order:edited` (o de la respuesta de la edición) aplicado a la lista de un kanban de pedidos (el del mozo y el del gerente).
  *
  * - Sin estado en el tablero (anulado, entregado…): el pedido sale.
  * - Si ya está, se reemplaza por id: dos veces el mismo evento, o el evento y la respuesta HTTP de la propia edición,
