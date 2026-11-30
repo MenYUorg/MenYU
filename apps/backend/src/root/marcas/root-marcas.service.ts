@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from '@prisma/client'
 import { UsuarioAutenticado } from '../../auth/supabase/usuario-autenticado'
 import { PrismaService } from '../../prisma/prisma.service'
+import { mensajeBajaDeMarcaConTurnoAbierto } from '../comun/turno-abierto'
 import { HistorialRootService } from '../historial/historial-root.service'
 import { CambioHistorial } from '../historial/registrar-historial'
 import { RootMarcaDetalle, RootMarcaResumen } from '../root.types'
@@ -155,6 +156,16 @@ export class RootMarcasService {
       const marca = await tx.marca.findUnique({ where: { id }, select: { id: true, nombre: true, activo: true } })
       if (!marca) throw new NotFoundException('Marca no encontrada')
       if (marca.activo === activo) return leerDetalle(tx, id)
+
+      // Con la baja de la marca, todas sus sucursales pierden el acceso del personal: un turno de caja abierto en cualquiera de
+      // ellas no lo podría cerrar nadie (B-20). Solo se mira si existe y de qué sucursal es: ROOT no ve los datos de la caja.
+      if (!activo) {
+        const turnoAbierto = await tx.turno.findFirst({
+          where: { cerradoEn: null, restaurante: { marcaId: id } },
+          select: { restaurante: { select: { nombre: true } } },
+        })
+        if (turnoAbierto) throw new ConflictException(mensajeBajaDeMarcaConTurnoAbierto(marca.nombre, turnoAbierto.restaurante.nombre))
+      }
 
       await tx.marca.update({ where: { id }, data: { activo }, select: { id: true } })
 
