@@ -17,8 +17,14 @@ Regla de trabajo: cada arreglo lleva un test que **falla antes y pasa después**
 | **B-15** | Pedido que entra mientras se cobra la mesa; edición durante el cobro; cambio de estado simultáneo | El pedido y la edición "escriben" la sesión (solo si sigue activa) dentro de su transacción, así chocan con el cierre y el cobro reintenta; `actualizarEstado` cambia solo si el estado no se movió (409 si no) | e2e: la mesa se cerraba con 1000 cobrados y 2000 pedidos, **3 de 3 veces** → ahora todo lo pedido queda cobrado |
 | **B-19** | Cantidades absurdas, pedidos vacíos, notas enormes, ingredientes repetidos y montos en notación exponencial (`1e-7`) daban 500 | Topes en `common/limites-de-pedido.ts` (99 por línea, 100 líneas, 30 modificaciones, nota de 500) y decorador `@EsMontoEnPesos` en 7 DTOs | `es-monto-en-pesos.spec.ts` y e2e |
 | **B-25** | `GET /pedidos` sin `estado` traía todo el historial | `estado` obligatorio y validado | unitarios |
+| **B-18** | "Mis pedidos" mostraba la cantidad original del pedido aunque el mozo la hubiera bajado o cancelado el plato (también al recargar) | Diseño pedido por el equipo el 2026-11-30. Un plato **modificado** muestra la cantidad vieja tachada y en gris, la nueva en negrita y un distintivo "Modificado" en ámbar (`3×` tachado, **1×** Milanesa). Uno **cancelado** muestra toda la línea tachada y en gris, con la cantidad que se había pedido, y el distintivo "Cancelado", que es el mismo componente de los estados del pedido (se extrajo a `DistintivoDelPedido`). Un pedido que el mozo no tocó se ve igual que antes. El cambio llega en vivo: el backend avisa a la mesa y el lector de pantalla dice qué cambió ("antes 3, ahora 1× Milanesa") y anuncia "Tu pedido se modificó: revisá las cantidades" | web-cliente: tests de los helpers, del chip, del hook y de la pantalla (con axe); el contraste del ámbar (8,2:1) está en `theme.spec.ts`. Visto en Chrome con ancho de celular. Backend: tests del servicio y del gateway |
+| **B-20** | Un turno de caja abierto en un restaurante dado de baja no lo podía cerrar nadie | ROOT no puede dar de baja un restaurante, ni una marca con una sucursal, que tenga un turno de caja abierto (409 con un mensaje que lo explica y, en la marca, nombra la sucursal). La consola ya muestra el texto del servidor en el diálogo, así que no cambió la pantalla | 9 unitarios y 4 e2e que prueban las consultas contra Postgres (no la baja por HTTP: pediría una cuenta ROOT real, que un trigger impide borrar) |
 
-Además: la edición de un pedido rechaza el mismo ítem dos veces (la auditoría quedaba con dos "antes" iguales).
+Nota de diseño de B-18: en un pedido cancelado entero, cada plato lleva su distintivo "Cancelado" además del del pedido (se siguió el diseño al pie de la letra). Si molesta la repetición, se puede dejar solo el del pedido.
+
+Además:
+- La edición de un pedido rechaza el mismo ítem dos veces (la auditoría quedaba con dos "antes" iguales).
+- **Fuga cerrada al arreglar B-18:** cuando una edición dejaba el pedido listo, `order:updated` le llevaba a la sala de la mesa la edición completa, con la justificación del mozo y su nombre. Ahora al comensal le llega el pedido sin las ediciones; el personal las sigue recibiendo por `order:edited`.
 
 ## Verificación final (2026-11-30)
 
@@ -31,6 +37,8 @@ Además: la edición de un pedido rechaza el mismo ítem dos veces (la auditorí
 | web-staff | 768 de 768 |
 | web-admin | 1096 de 1096 (58 archivos, uno repetido por `EBUSY`) |
 
+**Segunda tanda de cambios (B-18 y B-20), verificada el 2026-11-30:** typecheck (10 paquetes) y lint (9 tareas) pasan; la integración oficial pasa con 21 suites y 282 tests, sin diferencias de esquema; `root`, `pedidos` y `gateway` pasan en el backend; web-cliente completo, 70 archivos y 1339 tests (incluye axe sobre la tarjeta de un pedido editado).
+
 Nota de entorno: correr todo `jest` del backend en un solo proceso y en serie (`--runInBand`) cierra Node de golpe en esta máquina (código `0xC0000409`). No es un test: se evita corriendo por carpetas.
 
 ## Antes de desplegar: la migración (operativo)
@@ -41,8 +49,8 @@ La migración cierra las sesiones duplicadas **vacías** y **se detiene** si que
    ```sql
    SELECT mesa_id, COUNT(*) FROM sesion_mesa WHERE estado = 'activa' GROUP BY mesa_id HAVING COUNT(*) > 1;
    ```
-2. Si no devuelve filas, no hay nada más que hacer.
-3. Si devuelve filas con pedidos o pagos, resolverlas a mano antes (juntar los pedidos o cerrar una).
+2. **Hecho el 2026-11-30: no devolvió filas.** No hay nada más que hacer.
+3. (Solo si en otro ambiente devolviera filas con pedidos o pagos) resolverlas a mano antes: juntar los pedidos o cerrar una.
 4. Si la migración llegara a frenar en un deploy, queda registrada como fallida y los deploys siguientes dan `P3009`. Se destraba con `prisma migrate resolve --rolled-back 20261129130000_sesion_mesa_una_activa_por_mesa` después de resolver los duplicados. Al frenar, el cierre de duplicados vacíos se revierte y no queda nada a medias (probado ejecutando el SQL en una sola transacción con `psql -1`; conviene confirmarlo con el `migrate deploy` real en staging).
 
 ## Para Coty y Lautaro (Mercado Pago y pagos)
@@ -60,11 +68,9 @@ Esto **no** se tocó, a pedido:
 
 | ID | Motivo |
 |---|---|
-| **B-18** | web-cliente no muestra `cantidadEditada` en ningún lado, ni al recargar. Arreglarlo es una decisión de pantalla ("Mis pedidos" con cantidad vigente y pedidos anulados) |
-| **B-20** | Un turno de caja abierto en un restaurante dado de baja no lo puede cerrar nadie. Decisión de producto: cerrar el turno al dar de baja, o permitir el cierre |
-| **B-21** | El historial de caja muestra el nombre actual de la caja y del mozo. Hay que guardar el nombre en el turno (cambio de esquema) |
+| **B-21** | **Decidido dejarlo (2026-11-30).** El historial de caja muestra el nombre actual de la caja y del mozo, no el que tenían en el turno. Los montos no cambian. Arreglarlo exige guardar el nombre en el turno (cambio de esquema); se retoma si hace falta auditar con nombres exactos |
 | **B-22** | Choca con `fix/arreglos-chicos` de Coty (`caja/cierre.service.ts`). Después de que se mergee |
-| **B-24** | El token de mesa no identifica a *qué* comensal es cada persona; validar el campo no lo arregla. No mueve plata |
+| **B-24** | **Decidido dejarlo (2026-11-30).** El token de mesa no identifica a *qué* comensal es cada persona, así que la regla "solo quien creó a un comensal lo borra" depende de lo que mande la pantalla. Validar el campo no lo arregla y no mueve plata: el cobro es por el saldo de toda la mesa |
 | **B-01** | Actualizar dependencias choca con el lockfile de `feat/logs-estructurados`. Después de que se mergee |
 | **B-03, B-04, B-06** | Deuda de bajo impacto (lint del backend, `prisma generate` automático, conexiones abiertas en los tests) |
 | **B-05** | Es de entorno, no de código: sacar `node_modules` de la sincronización de OneDrive |
@@ -80,3 +86,8 @@ Esto **no** se tocó, a pedido:
 Código: `sessions.service.ts`, `division.service.ts`, `orders.service.ts`, `pedidos.service.ts`, `payments.service.ts` (solo el saldo y la comprobación del efectivo), 7 DTOs, `schema.prisma` (un comentario) y la migración. Nuevos: `common/{montos,modificaciones-de-pedido,limites-de-pedido,es-monto-en-pesos}.ts`. Front: el tipo y la línea de cantidad en `MesasPage.tsx` (web-staff) y `GerenceMesasPage.tsx` (web-admin).
 
 Tests nuevos: `montos.spec.ts`, `es-monto-en-pesos.spec.ts`, `cobro-con-centavos.e2e-spec.ts`, `pedidos-del-comensal.e2e-spec.ts` y ampliaciones de `sessions.e2e-spec.ts`, `sessions.service.spec.ts`, `sessions.consultas.spec.ts`, `orders.service.spec.ts`, `pedidos.service.spec.ts` y `pedidos.flujo.spec.ts`. Se adaptó `caja/cierre.e2e-spec.ts`, que armaba dos sesiones activas en la misma mesa (algo que el índice ahora prohíbe).
+
+**Segunda tanda de cambios (B-18 y B-20, 2026-11-30):**
+- B-20, backend: `root/restaurantes/root-restaurantes.service.ts`, `root/marcas/root-marcas.service.ts` y el nuevo `root/comun/turno-abierto.ts` (los mensajes). Tests: ampliaciones de los dos specs y el nuevo `root/baja-con-turno-abierto.e2e-spec.ts`.
+- B-18, backend: `gateway/menyu.gateway.ts` (`emitOrderUpdatedToSesion`) y `pedidos/pedidos.service.ts` (`editarPedido`). Tests: ampliaciones de `menyu.gateway.spec.ts`, `pedidos.service.spec.ts` y `pedidos.flujo.spec.ts`.
+- B-18, web-cliente: `components/DistintivoDelPedido.tsx` (el chip de "Mis pedidos", extraído del `span` que ya usaban los estados), `theme.ts` (los colores ámbar), `utils/estadoDelPedido.ts` (los helpers), `hooks/usePedidosCliente.ts` (el tipo y el anuncio) y `pages/pedidos/MisPedidosPage.tsx` (cada línea del pedido editado). Tests: el nuevo `DistintivoDelPedido.spec.tsx` y ampliaciones de `theme.spec.ts` y de los specs de los tres archivos anteriores.
