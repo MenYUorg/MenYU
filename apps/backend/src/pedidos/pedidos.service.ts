@@ -543,8 +543,13 @@ export class PedidosService {
 
     const resultado = await this.getPedidoConEdiciones(id)
     this.gateway.emitOrderEdited(pedido.mesa.restauranteId, resultado)
-    // El cierre también llega como `order:updated`, que es lo que escuchan el salón y el comensal para el estado.
-    if (cerrado) this.gateway.emitOrderUpdated(pedido.mesa.restauranteId, resultado)
+
+    // Al comensal le llega el pedido SIN las ediciones: ahí van la justificación del mozo y su nombre, que son del personal
+    // (antes, cuando la edición cerraba el pedido, `order:updated` se las llevaba completas a la sala de la mesa). Si el pedido
+    // se cerró, `order:updated` cubre al salón, a la cocina y a la mesa; si no, solo se le avisa a la mesa (B-18).
+    const { ediciones: _soloDelPersonal, ...paraElComensal } = resultado
+    if (cerrado) this.gateway.emitOrderUpdated(pedido.mesa.restauranteId, paraElComensal)
+    else this.gateway.emitOrderUpdatedToSesion(pedido.sesionId, paraElComensal)
     return resultado
   }
 

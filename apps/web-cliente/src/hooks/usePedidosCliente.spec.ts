@@ -108,6 +108,50 @@ describe('usePedidosCliente: cuando cocina cambia un pedido (se anuncia al lecto
     expect(result.current.pedidos[0].createdAt).toBe('2026-10-18T20:05:00')
   })
 
+  // B-18: el mozo edita el pedido (baja una cantidad o cancela un plato) y la mesa se entera sin recargar
+  describe('cuando el mozo edita el pedido', () => {
+    const conDosPlatos = (cantidadEditada?: number | null, estado: PedidoCliente['estado'] = 'en_preparacion') =>
+      pedido(estado, {
+        items: [
+          { id: 'i1', cantidad: 3, cantidadEditada, item: { nombre: 'Milanesa' } },
+          { id: 'i2', cantidad: 1, item: { nombre: 'Agua' } },
+        ],
+      })
+
+    it('se anuncia que el pedido se modificó y se muestra con las cantidades nuevas', async () => {
+      const { result, llega } = await conUnPedido(conDosPlatos())
+
+      llega(conDosPlatos(1))
+
+      expect(mensaje()).toBe('Tu pedido se modificó: revisá las cantidades')
+      expect(result.current.pedidos[0].items[0].cantidadEditada).toBe(1)
+    })
+
+    it('si cancelaron un plato también se anuncia', async () => {
+      const { llega } = await conUnPedido(conDosPlatos())
+
+      llega(conDosPlatos(0))
+
+      expect(mensaje()).toBe('Tu pedido se modificó: revisá las cantidades')
+    })
+
+    it('si la edición también cambia el estado, se dicen las dos cosas en un solo mensaje', async () => {
+      const { llega } = await conUnPedido(conDosPlatos())
+
+      llega(conDosPlatos(1, 'listo'))
+
+      expect(mensaje()).toBe('Tu pedido de Milanesa y Agua está listo para servir. Tu pedido se modificó: revisá las cantidades')
+    })
+
+    it('si llega lo mismo que ya se mostraba (un reenvío), no se anuncia nada', async () => {
+      const { llega } = await conUnPedido(conDosPlatos(1))
+
+      llega(conDosPlatos(1))
+
+      expect(mensaje()).toBe('')
+    })
+  })
+
   it('un pedido de otra sesión no se dice ni se muestra', async () => {
     const { result, llega } = await conUnPedido(pedido('pendiente'))
 

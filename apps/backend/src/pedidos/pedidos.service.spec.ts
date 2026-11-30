@@ -17,7 +17,12 @@ const mockPrisma = {
   $transaction: jest.fn(),
 }
 const mockJwt = { verify: jest.fn(), sign: jest.fn() }
-const mockGateway = { emitOrderEdited: jest.fn(), emitOrderNew: jest.fn() }
+const mockGateway = {
+  emitOrderEdited: jest.fn(),
+  emitOrderNew: jest.fn(),
+  emitOrderUpdated: jest.fn(),
+  emitOrderUpdatedToSesion: jest.fn(),
+}
 
 function createTxMock() {
   return {
@@ -144,6 +149,80 @@ describe('PedidosService', () => {
         expect(tx.pedidoItem.update).not.toHaveBeenCalled()
         expect(tx.pedidoEdicion.create).not.toHaveBeenCalled()
         expect(mockGateway.emitOrderEdited).not.toHaveBeenCalled()
+      })
+    })
+
+    // B-18: el comensal veía las cantidades viejas hasta recargar. Ahora se entera en vivo, pero lo que le llega NO lleva la
+    // edición: ahí van la justificación del mozo y su nombre, que son del personal. (Antes, cuando la edición dejaba el pedido
+    // listo, `order:updated` le llevaba la edición completa a la sala de la mesa.)
+    describe('el comensal se entera de que le editaron el pedido (B-18)', () => {
+      const RESULTADO = {
+        id: 'ped-1',
+        sesionId: 'ses-1',
+        estado: 'en_preparacion',
+        mesa: { numero: '5' },
+        items: [{ id: 'item-1', cantidad: 3, cantidadEditada: 1 }],
+        // Una edición como la devuelve la base: la justificación y el editor son del personal
+        ediciones: [
+          {
+            id: 'ed-1',
+            justificacion: 'El cliente se arrepintió',
+            creadoEn: new Date('2026-11-30T20:00:00Z'),
+            usuarioId: 'u-1',
+            mozoId: 'm-1',
+            usuario: { nombre: 'Ana Mozo' },
+            mozo: { nombre: 'Ana Mozo' },
+            itemsEliminados: [],
+          },
+        ],
+      }
+
+      beforeEach(() => {
+        mockPrisma.pedido.findUnique.mockResolvedValueOnce(pedidoBase([])).mockResolvedValueOnce(RESULTADO)
+      })
+
+      it('se lo avisa a la sala de su mesa con el pedido SIN las ediciones', async () => {
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        expect(mockGateway.emitOrderUpdatedToSesion).toHaveBeenCalledTimes(1)
+        const [sesionId, payload] = mockGateway.emitOrderUpdatedToSesion.mock.calls[0]
+        expect(sesionId).toBe('ses-1')
+        expect(payload).not.toHaveProperty('ediciones')
+        expect(JSON.stringify(payload)).not.toContain('El cliente se arrepintió')
+        expect(JSON.stringify(payload)).not.toContain('Ana Mozo')
+        expect(payload).toMatchObject({ id: 'ped-1', items: [{ cantidad: 3, cantidadEditada: 1 }] })
+      })
+
+      it('el personal sigue recibiendo la edición completa por order:edited', async () => {
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        // El personal recibe la edición completa (con la justificación y el editor)
+        const [restauranteId, payload] = mockGateway.emitOrderEdited.mock.calls[0]
+        expect(restauranteId).toBe(REST)
+        expect(payload.ediciones).toHaveLength(1)
+        expect(payload.ediciones[0]).toMatchObject({ justificacion: 'El cliente se arrepintió', editor: { nombre: 'Ana Mozo' } })
+        expect(mockGateway.emitOrderUpdated).not.toHaveBeenCalled() // el pedido no se cerró: el aviso va solo a la mesa
+      })
+
+      it('si la edición deja el pedido listo, order:updated (que también llega a la mesa) va sin las ediciones', async () => {
+        tx.pedido.findUniqueOrThrow.mockResolvedValue({ estado: 'en_preparacion', items: [] }) // nada pendiente: se cierra
+
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        expect(mockGateway.emitOrderUpdated).toHaveBeenCalledTimes(1)
+        const [restauranteId, payload] = mockGateway.emitOrderUpdated.mock.calls[0]
+        expect(restauranteId).toBe(REST)
+        expect(payload).not.toHaveProperty('ediciones')
+        // y no se avisa dos veces a la mesa: ya la cubre order:updated
+        expect(mockGateway.emitOrderUpdatedToSesion).not.toHaveBeenCalled()
+      })
+
+      it('la anulación de todo el pedido también se le avisa a la mesa', async () => {
+        const anular = { justificacion: 'Se terminó el plato', ediciones: [{ pedidoItemId: 'item-1', cantidadNueva: 0 }] }
+
+        await service.editarPedido('ped-1', anular, GERENTE)
+
+        expect(mockGateway.emitOrderUpdatedToSesion).toHaveBeenCalledTimes(1)
       })
     })
 

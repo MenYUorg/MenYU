@@ -32,6 +32,50 @@ export function platosDelPedido(items: ReadonlyArray<{ item: { nombre: string } 
   return `${nombres[0]} y ${nombres.length - 1} más`
 }
 
+/**
+ * Una línea de un pedido, con lo que el mozo pudo cambiar: `cantidadEditada` es la cantidad que quedó (0 si canceló el plato) y
+ * es `null` o falta si no la tocó. Lo que se cobra es `cantidadEditada ?? cantidad`.
+ */
+export interface LineaConCantidad {
+  id: string
+  cantidad: number
+  cantidadEditada?: number | null
+}
+
+/** La cantidad que se cobra: la que dejó el mozo si la editó (0 si canceló el plato); si no, la original. */
+export function cantidadVigente(linea: Pick<LineaConCantidad, 'cantidad' | 'cantidadEditada'>): number {
+  return linea.cantidadEditada ?? linea.cantidad
+}
+
+function fueEditada(linea: Pick<LineaConCantidad, 'cantidad' | 'cantidadEditada'>): boolean {
+  return cantidadVigente(linea) !== linea.cantidad
+}
+
+/** Qué le pasó a una línea del pedido: nada, el mozo le bajó la cantidad, o la canceló (la dejó en 0). */
+export type TipoDeLinea = 'normal' | 'modificada' | 'cancelada'
+
+export function tipoDeLaLinea(linea: Pick<LineaConCantidad, 'cantidad' | 'cantidadEditada'>): TipoDeLinea {
+  if (!fueEditada(linea)) return 'normal'
+  return cantidadVigente(linea) === 0 ? 'cancelada' : 'modificada'
+}
+
+/** El texto del distintivo de un plato que el mozo cambió. Uno cancelado lleva el del estado: `TEXTO_DEL_ESTADO.anulado`. */
+export const TEXTO_DE_LA_LINEA_MODIFICADA = 'Modificado'
+
+/** Si el mozo cambió la cantidad de alguna línea (o la canceló). */
+export function hayLineasEditadas(items: ReadonlyArray<Pick<LineaConCantidad, 'cantidad' | 'cantidadEditada'>>): boolean {
+  return items.some(fueEditada)
+}
+
+/** Si entre dos versiones del mismo pedido cambió la cantidad vigente de alguna línea: eso es una edición del mozo. */
+export function cambiaronLasCantidades(antes: ReadonlyArray<LineaConCantidad>, despues: ReadonlyArray<LineaConCantidad>): boolean {
+  const vigentesAntes = new Map(antes.map((l) => [l.id, cantidadVigente(l)]))
+  return despues.some((l) => vigentesAntes.has(l.id) && vigentesAntes.get(l.id) !== cantidadVigente(l))
+}
+
+/** Lo que se anuncia cuando el mozo edita un pedido que se está mirando. */
+export const ANUNCIO_DE_LA_EDICION = 'Tu pedido se modificó: revisá las cantidades'
+
 /** La frase que se anuncia cuando cambia el estado de un pedido. */
 export function anuncioDelCambioDeEstado(
   items: ReadonlyArray<{ item: { nombre: string } }>,

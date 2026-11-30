@@ -4,7 +4,7 @@ import { urlDelSocket } from '@menyu/ui/socket'
 import { api } from '../services/api'
 import { useSessionStore } from '../store/sessionStore'
 import { anunciar } from '../utils/anunciador'
-import { anuncioDelCambioDeEstado } from '../utils/estadoDelPedido'
+import { ANUNCIO_DE_LA_EDICION, anuncioDelCambioDeEstado, cambiaronLasCantidades } from '../utils/estadoDelPedido'
 
 export interface PedidoCliente {
   id: string
@@ -14,6 +14,8 @@ export interface PedidoCliente {
   items: Array<{
     id: string
     cantidad: number
+    /** La que dejó el mozo si la editó (0 = canceló el plato); null o ausente si no. Se cobra `cantidadEditada ?? cantidad`. */
+    cantidadEditada?: number | null
     item: { nombre: string }
   }>
 }
@@ -66,10 +68,15 @@ export function usePedidosCliente() {
 
     socket.on('order:updated', (pedido: PedidoCliente) => {
       if (pedido.sesionId !== sesionId) return
-      // El pedido se actualiza solo, sin que nadie toque nada: si cambió de estado, se dice en voz alta.
+      // El pedido se actualiza solo, sin que nadie toque nada: si cambió de estado o el mozo le cambió las cantidades, se dice
+      // en voz alta (las dos cosas en un solo mensaje, porque un segundo anuncio reemplazaría al primero).
       const anterior = pedidosMostrados.current.find((p) => p.id === pedido.id)
-      if (anterior && anterior.estado !== pedido.estado) {
-        anunciar(anuncioDelCambioDeEstado(pedido.items, pedido.estado))
+      if (anterior) {
+        const anuncios = [
+          anterior.estado !== pedido.estado ? anuncioDelCambioDeEstado(pedido.items, pedido.estado) : '',
+          cambiaronLasCantidades(anterior.items, pedido.items) ? ANUNCIO_DE_LA_EDICION : '',
+        ].filter(Boolean)
+        if (anuncios.length > 0) anunciar(anuncios.join('. '))
       }
       setPedidos((prev) => prev.map((p) => (p.id === pedido.id ? pedido : p)))
     })

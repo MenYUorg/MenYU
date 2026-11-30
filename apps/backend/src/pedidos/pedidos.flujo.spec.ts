@@ -19,7 +19,7 @@ const prisma = {
 }
 const REST = MUNDO.REST_1
 const jwt = { verify: jest.fn() }
-const gateway = { emitOrderNew: jest.fn(), emitOrderUpdated: jest.fn(), emitOrderEdited: jest.fn() }
+const gateway = { emitOrderNew: jest.fn(), emitOrderUpdated: jest.fn(), emitOrderEdited: jest.fn(), emitOrderUpdatedToSesion: jest.fn() }
 
 const ITEM = { id: 'item-1', restauranteId: 'rest-1', precioBase: new Prisma.Decimal('1500.00'), precioDescuento: null }
 const ingrediente = (extra: object = {}) => ({
@@ -638,7 +638,10 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
         expect(tx.pedido.update).toHaveBeenCalledWith({ where: { id: 'ped-1' }, data: { estado: 'listo' } })
         expect(gateway.emitOrderEdited).toHaveBeenCalledWith(REST, resultado)
         expect(gateway.emitOrderUpdated).toHaveBeenCalledTimes(1)
-        expect(gateway.emitOrderUpdated).toHaveBeenCalledWith(REST, resultado)
+        // Sin las ediciones: ahí van la justificación y el editor, que son del personal (B-18). La mesa la cubre este mismo aviso.
+        const { ediciones: _soloDelPersonal, ...sinEdiciones } = resultado
+        expect(gateway.emitOrderUpdated).toHaveBeenCalledWith(REST, sinEdiciones)
+        expect(gateway.emitOrderUpdatedToSesion).not.toHaveBeenCalled()
       })
 
       it('si queda algo vigente pendiente, el pedido sigue en preparación y no se avisa como actualizado', async () => {
