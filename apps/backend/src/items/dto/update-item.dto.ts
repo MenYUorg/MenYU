@@ -15,6 +15,7 @@ import {
   Min,
 } from 'class-validator'
 import { TextoOpcional } from '../../common/texto-libre'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 // Topes de los datos para el asistente: van al prompt en cada pregunta, así que también acotan el contexto.
 const MAX_PORCION_PERSONAS = 100
@@ -32,7 +33,8 @@ export class UpdateItemDto {
 
   @ApiPropertyOptional({ example: 1600.00 })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   precioBase?: number
 
