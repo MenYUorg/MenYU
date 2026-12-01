@@ -69,10 +69,21 @@ export class WaiterCallsService {
       throw new ForbiddenException('Este restaurante no está disponible')
     }
 
-    // b. Persistir llamado (se acumulan todos)
-    const llamado = await this.prisma.llamadoMozo.create({
-      data: { sesionId: dto.sesionId, motivo: dto.motivo ?? 'general' },
+    // b. Persistir el llamado, salvo que ya haya uno igual sin atender: ahí no se crea ni se vuelve a avisar (B-31: cada toque
+    // sumaba una tarjeta al panel, sin límite). Los de una misma mesa van de a uno, bloqueando la fila de su sesión, así dos
+    // toques a la vez no crean dos. Una transacción serializable no sirve acá: sin índice por sesión, dos mesas cualesquiera
+    // chocaban entre sí.
+    const motivo = dto.motivo ?? 'general'
+    const llamado = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "sesion_mesa" WHERE id = ${dto.sesionId} FOR NO KEY UPDATE`
+      const pendiente = await tx.llamadoMozo.findFirst({
+        where: { sesionId: dto.sesionId, motivo, estado: 'pendiente' },
+        select: { id: true },
+      })
+      if (pendiente) return null
+      return tx.llamadoMozo.create({ data: { sesionId: dto.sesionId, motivo } })
     })
+    if (!llamado) return { ok: true }
 
     // c. Emitir evento al mozo
     this.gateway.emitMozoCalled(restauranteId, {
@@ -92,7 +103,7 @@ export class WaiterCallsService {
   async atender(id: string, usuario: UsuarioAutenticado) {
     const llamado = await this.prisma.llamadoMozo.findUnique({
       where: { id },
-      select: { estado: true, sesion: { select: { mesa: { select: { restauranteId: true } } } } },
+      select: { estado: true, sesionId: true, sesion: { select: { mesa: { select: { restauranteId: true } } } } },
     })
     if (!llamado) throw new NotFoundException('Llamado no encontrado')
 
@@ -108,6 +119,7 @@ export class WaiterCallsService {
       data: { estado: 'atendido', mozoId: mozo.id },
     })
     if (count === 0) throw yaAtendido
+    this.gateway.emitLlamadoAtendido(restauranteId, { llamadoId: id, sesionId: llamado.sesionId })
     return { id, estado: 'atendido', mozoId: mozo.id }
   }
 }

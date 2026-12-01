@@ -220,9 +220,13 @@ describe('Gateway de Socket.io (e2e)', () => {
     gateway.emitOrderUpdated(R.A1, suyo)
     const deOtraSesion = { id: randomUUID(), sesionId: otraSesion, estado: 'listo' }
     gateway.emitOrderUpdated(R.A1, deOtraSesion)
-    gateway.emitOrderNew(R.A1, { id: randomUUID(), sesionId })
+    const nuevo = { id: randomUUID(), sesionId }
+    gateway.emitOrderNew(R.A1, nuevo)
+    gateway.emitOrderNew(R.A1, { id: randomUUID(), sesionId: otraSesion })
     gateway.emitMozoCalled(R.A1, { ...llamado(), sesionId })
     gateway.emitQuierePagar(R.A1, { sesionId, mesaId: randomUUID(), mesaNumero: '4', totalAcumulado: 100 })
+    gateway.emitLlamadoAtendido(R.A1, { llamadoId: randomUUID(), sesionId })
+    gateway.emitSesionAbierta(R.A1, { sesionId, mesaId: randomUUID() })
     gateway.emitSesionCerrada(R.A1, otraSesion)
     gateway.emitSesionCerrada(R.A1, sesionId)
     gateway.emitMenuUpdated(R.B)
@@ -231,6 +235,8 @@ describe('Gateway de Socket.io (e2e)', () => {
 
     expect(recibidos).toEqual([
       { evento: 'order:updated', datos: suyo },
+      // Los pedidos nuevos de su mesa llegan (B-33); los avisos del salón (llamados, mesas abiertas), no
+      { evento: 'order:new', datos: nuevo },
       { evento: 'sesion:cerrada', datos: { sesionId } },
       { evento: 'menu:updated', datos: { restauranteId: R.A1 } },
     ])

@@ -8,12 +8,18 @@ import {
 import { Prisma } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { ESTADO_PAGO_APROBADO } from '../common/estado-pago.constant'
+import { LimiteIntentos } from '../common/limite-intentos'
 import { CrearComensalDto } from './dto/crear-comensal.dto'
 import { EtiquetarItemDto } from './dto/etiquetar-item.dto'
 import { ReclamarComensalDto } from './dto/reclamar-comensal.dto'
 
+// Recuperar un nombre pide el PIN de la mesa (4 dígitos): sin un tope, quien está sentado los probaba todos (B-53)
+const LIMITE_RECLAMOS = { maxFallos: 10, ventanaMs: 10 * 60_000, bloqueoMs: 15 * 60_000 }
+
 @Injectable()
 export class ComensalesService {
+  private readonly intentosDeReclamo = new LimiteIntentos(LIMITE_RECLAMOS)
+
   constructor(private readonly prisma: PrismaService) {}
 
   async crearComensal(sesionId: string, dto: CrearComensalDto) {
@@ -40,6 +46,9 @@ export class ComensalesService {
       }
     }
 
+    // "Quien lo creó" decide quién lo puede borrar: tiene que ser alguien de esta mesa (B-53)
+    if (dto.creadoPorComensalId) await this.validarComensalEnSesion(sesionId, dto.creadoPorComensalId)
+
     const nombreNormalizado = dto.nombre.trim().toLowerCase()
 
     try {
@@ -61,6 +70,7 @@ export class ComensalesService {
   }
 
   async borrarComensal(sesionId: string, comensalId: string, solicitanteComensalId: string) {
+    await this.exigirSesionActiva(sesionId)
     if (await this.sesionEstaCongelada(sesionId)) {
       throw new ConflictException('La sesión está congelada; no se pueden borrar comensales')
     }
@@ -94,7 +104,9 @@ export class ComensalesService {
     const errorGenerico = new NotFoundException(
       'PIN incorrecto o el comensal no existe en esta sesión',
     )
+    this.intentosDeReclamo.verificar(sesionId)
     if (!sesion || sesion.estado !== 'activa' || dto.pin !== sesion.mesa.pin) {
+      this.intentosDeReclamo.registrarFallo(sesionId)
       throw errorGenerico
     }
 
@@ -103,6 +115,7 @@ export class ComensalesService {
       where: { sesionId_nombreNormalizado: { sesionId, nombreNormalizado } },
     })
     if (!comensal) {
+      this.intentosDeReclamo.registrarFallo(sesionId)
       throw errorGenerico
     }
 
@@ -117,6 +130,7 @@ export class ComensalesService {
   }
 
   async etiquetarItem(sesionId: string, dto: EtiquetarItemDto) {
+    await this.exigirSesionActiva(sesionId)
     await this.validarComensalEnSesion(sesionId, dto.comensalId)
     await this.validarPedidoItemEnSesion(sesionId, dto.pedidoItemId)
 
@@ -145,6 +159,7 @@ export class ComensalesService {
   }
 
   async desetiquetarItem(sesionId: string, pedidoItemId: string, comensalId: string) {
+    await this.exigirSesionActiva(sesionId)
     await this.validarComensalEnSesion(sesionId, comensalId)
     await this.validarPedidoItemEnSesion(sesionId, pedidoItemId)
 
@@ -171,6 +186,12 @@ export class ComensalesService {
       where: { pedidoItemId },
       include: { comensal: true },
     })
+  }
+
+  /** Con la mesa cerrada la división ya no se toca: el token del comensal sigue valiendo unas horas (B-53). */
+  private async exigirSesionActiva(sesionId: string): Promise<void> {
+    const sesion = await this.prisma.sesionMesa.findUnique({ where: { id: sesionId }, select: { estado: true } })
+    if (sesion?.estado !== 'activa') throw new BadRequestException('La sesión no está activa')
   }
 
   private async sesionEstaCongelada(sesionId: string): Promise<boolean> {

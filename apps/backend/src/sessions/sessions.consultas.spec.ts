@@ -192,6 +192,55 @@ describe('SessionsService: cierre y consultas del staff', () => {
       })
     })
 
+    // B-12: el detalle sumaba la cantidad original y mostraba un total más alto que el que cobra el sistema: el mozo podía
+    // cobrar de más en efectivo. Los demás listados y el cobro ya usaban la cantidad vigente.
+    it('el total y los ítems usan la cantidad que corrigió el mozo; una anulación no suma', async () => {
+      // Arrange
+      prisma.sesionMesa.findFirst.mockResolvedValue({ id: 'ses-1', iniciadaEn: fecha('2026-10-18T20:00:00Z') })
+      prisma.sesionMesaCliente.count.mockResolvedValue(2)
+      prisma.pedidoItem.findMany.mockResolvedValue([
+        item(1000, 3, 1), // bajó de 3 a 1
+        item(500, 2, 0), // anulado
+        item(200, 4), // sin editar
+      ])
+      prisma.llamadoMozo.findFirst.mockResolvedValue(null)
+      prisma.pedido.findMany.mockResolvedValue([
+        {
+          id: 'ped-1',
+          estado: 'pendiente',
+          createdAt: fecha('2026-10-18T20:05:00Z'),
+          items: [
+            { id: 'pi-1', cantidad: 3, cantidadEditada: 1, precioUnitario: '1000.00', item: { nombre: 'Milanesa' }, mods: [] },
+            { id: 'pi-2', cantidad: 2, cantidadEditada: 0, precioUnitario: '500.00', item: { nombre: 'Flan' }, mods: [] },
+            { id: 'pi-3', cantidad: 4, cantidadEditada: null, precioUnitario: '200.00', item: { nombre: 'Agua' }, mods: [] },
+          ],
+        },
+      ])
+
+      // Act
+      const detalle = await service.getSessionActiva('mesa-1', MOZO)
+
+      // Assert
+      expect(detalle?.totalAcumulado).toBe(1000 + 0 + 800)
+      expect(detalle?.pedidos[0].items.map((i) => [i.id, i.cantidad, i.cantidadEditada])).toEqual([
+        ['pi-1', 3, 1],
+        ['pi-2', 2, 0],
+        ['pi-3', 4, null],
+      ])
+    })
+
+    it('el total no arrastra el error de la coma flotante con precios con centavos (B-09)', async () => {
+      prisma.sesionMesa.findFirst.mockResolvedValue({ id: 'ses-1', iniciadaEn: fecha('2026-10-18T20:00:00Z') })
+      prisma.sesionMesaCliente.count.mockResolvedValue(1)
+      prisma.pedidoItem.findMany.mockResolvedValue([item(2500.15, 3)])
+      prisma.llamadoMozo.findFirst.mockResolvedValue(null)
+      prisma.pedido.findMany.mockResolvedValue([])
+
+      const detalle = await service.getSessionActiva('mesa-1', MOZO)
+
+      expect(detalle?.totalAcumulado).toBe(7500.45) // con number daba 7500.450000000001
+    })
+
     it('sin llamado pendiente, llamadoActivo es null', async () => {
       prisma.sesionMesa.findFirst.mockResolvedValue({ id: 'ses-1', iniciadaEn: fecha('2026-10-18T20:00:00Z') })
       prisma.sesionMesaCliente.count.mockResolvedValue(1)
@@ -377,7 +426,7 @@ describe('SessionsService: cierre y consultas del staff', () => {
         referenciaExterna: 'mp-123',
         fechaCobro: '2026-10-18T21:50:00.000Z',
         pagos: [
-          { id: 'p1', metodo: 'mercadopago', estado: 'aprobado', cobradoPorNombre: null, referenciaExterna: 'mp-123', fechaCobro: '2026-10-18T21:50:00.000Z' },
+          { id: 'p1', metodo: 'mercadopago', estado: 'aprobado', cobradoPorNombre: 'Ana', referenciaExterna: 'mp-123', fechaCobro: '2026-10-18T21:50:00.000Z' },
         ],
       })
     })
@@ -390,12 +439,22 @@ describe('SessionsService: cierre y consultas del staff', () => {
       expect(sesion).toMatchObject({ cobradoPorNombre: 'Gabi' })
     })
 
-    it('un pago sin fecha de cobro usa el cierre de la sesión, y el nombre guardado gana al del mozo', async () => {
-      prisma.sesionMesa.findMany.mockResolvedValue([sesionPagada([pago('p1', { cobradoPorNombre: 'Caja 1', mozo: { nombre: 'Ana' } })])])
+    // B-47: el texto guardado lo escribía quien cobraba, así que no puede ganarle a la cuenta
+    it('un pago sin fecha de cobro usa el cierre de la sesión, y el mozo gana al nombre escrito a mano', async () => {
+      prisma.sesionMesa.findMany.mockResolvedValue([sesionPagada([pago('p1', { cobradoPorNombre: 'Otra Persona', mozo: { nombre: 'Ana' } })])])
 
       const [sesion] = await service.getSessionesPagadas('rest-1', undefined)
 
-      expect(sesion).toMatchObject({ metodoPago: 'efectivo', cobradoPorNombre: 'Caja 1', referenciaExterna: null, fechaCobro: '2026-10-18T22:00:00.000Z' })
+      expect(sesion).toMatchObject({ metodoPago: 'efectivo', cobradoPorNombre: 'Ana', referenciaExterna: null, fechaCobro: '2026-10-18T22:00:00.000Z' })
+      expect(sesion.pagos[0].cobradoPorNombre).toBe('Ana')
+    })
+
+    it('un cobro viejo sin mozo ni cuenta conserva el nombre guardado', async () => {
+      prisma.sesionMesa.findMany.mockResolvedValue([sesionPagada([pago('p1', { cobradoPorNombre: 'Caja 1' })])])
+
+      const [sesion] = await service.getSessionesPagadas('rest-1', undefined)
+
+      expect(sesion).toMatchObject({ cobradoPorNombre: 'Caja 1' })
     })
 
     it('con varios pagos aprobados es "mixto", ordenados por cobro y con la fecha del más reciente', async () => {

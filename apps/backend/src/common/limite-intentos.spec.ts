@@ -56,6 +56,29 @@ describe('LimiteIntentos', () => {
     expect(limite.claves).toBe(1)
   })
 
+  it('con el tope de claves, una nueva desplaza a la más vieja sin bloqueo: el mapa no crece sin fin (B-43)', () => {
+    const conTope = new LimiteIntentos({ maxFallos: 2, ventanaMs: 10 * MINUTO, bloqueoMs: 15 * MINUTO, maxClaves: 3 })
+    conTope.registrarFallo('bloqueada')
+    conTope.registrarFallo('bloqueada')
+    conTope.registrarFallo('vieja')
+    conTope.registrarFallo('otra')
+
+    conTope.registrarFallo('nueva')
+
+    expect(conTope.claves).toBe(3)
+    expect(() => conTope.verificar('bloqueada')).toThrow(HttpException)
+    // 'vieja' se olvidó: vuelve a empezar de cero
+    conTope.registrarFallo('vieja')
+    expect(() => conTope.verificar('vieja')).not.toThrow()
+  })
+
+  it('el mensaje del bloqueo se puede cambiar', () => {
+    const otro = new LimiteIntentos({ maxFallos: 1, ventanaMs: MINUTO, bloqueoMs: MINUTO, motivo: 'Demasiados ingresos seguidos' })
+    otro.registrarFallo('x')
+
+    expect(() => otro.verificar('x')).toThrow('Demasiados ingresos seguidos. Probá de nuevo en 1 minuto.')
+  })
+
   it('no purga una clave con el bloqueo todavía vigente', () => {
     // Arrange
     for (let i = 0; i < 3; i++) limite.registrarFallo('rest-1')

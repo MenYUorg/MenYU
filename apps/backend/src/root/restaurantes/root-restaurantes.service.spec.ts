@@ -205,6 +205,58 @@ describe('RootRestaurantesService', () => {
       nadaPorFuera()
     })
 
+    // B-20: con la baja el personal pierde el acceso (AccesoService no cuenta a un restaurante dado de baja), así que un turno
+    // de caja abierto no lo podría cerrar nadie, y las mesas que se dejan terminar seguirían cobrando con Mercado Pago en esa
+    // caja hasta que se reactive: el cierre juntaría semanas. Por eso la baja espera a que el personal cierre el turno.
+    describe('con un turno de caja abierto (B-20)', () => {
+      it('la baja responde 409 con un mensaje claro, y no cambia nada ni deja registro', async () => {
+        tx.turno.findFirst.mockResolvedValue({ id: 'turno-1' })
+
+        const baja = servicio.cambiarEstado('rest-1', false, ROOT_USER)
+
+        await expect(baja).rejects.toThrow(ConflictException)
+        await expect(baja).rejects.toThrow('No se puede dar de baja «La Parrilla Centro»: tiene un turno de caja abierto')
+        expect(tx.restaurante.update).not.toHaveBeenCalled()
+        expect(tx.historialRoot.create).not.toHaveBeenCalled()
+      })
+
+      it('mira solo los turnos abiertos de ese restaurante, y pide solo el id (ROOT no ve los datos de la caja)', async () => {
+        await servicio.cambiarEstado('rest-1', false, ROOT_USER)
+
+        expect(tx.turno.findFirst).toHaveBeenCalledWith({
+          where: { restauranteId: 'rest-1', cerradoEn: null },
+          select: { id: true },
+        })
+      })
+
+      it('sin turno abierto, la baja sigue como siempre', async () => {
+        tx.turno.findFirst.mockResolvedValue(null)
+
+        const r = await servicio.cambiarEstado('rest-1', false, ROOT_USER)
+
+        expect(r.activo).toBe(false)
+        expect(tx.restaurante.update).toHaveBeenCalledTimes(1)
+      })
+
+      it('reactivar no mira los turnos', async () => {
+        tx.restaurante.findUnique.mockResolvedValue(fila({ activo: false }))
+
+        await servicio.cambiarEstado('rest-1', true, ROOT_USER)
+
+        expect(tx.turno.findFirst).not.toHaveBeenCalled()
+      })
+
+      it('repetir la baja de uno que ya está de baja es idempotente aunque quedara un turno abierto', async () => {
+        tx.restaurante.findUnique.mockResolvedValue(fila({ activo: false }))
+        tx.turno.findFirst.mockResolvedValue({ id: 'turno-1' })
+
+        const r = await servicio.cambiarEstado('rest-1', false, ROOT_USER)
+
+        expect(r.activo).toBe(false)
+        expect(tx.turno.findFirst).not.toHaveBeenCalled()
+      })
+    })
+
     it('reactivar pone activo = true y deja un registro RESTAURANTE_REACTIVAR', async () => {
       tx.restaurante.findUnique.mockResolvedValue(fila({ activo: false }))
 

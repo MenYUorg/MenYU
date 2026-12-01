@@ -344,6 +344,46 @@ describe('RootMarcasService', () => {
       nadaPorFuera()
     })
 
+    // B-20: la baja de la marca deja de estar disponible a todas sus sucursales: con un turno de caja abierto en cualquiera de
+    // ellas nadie podría cerrarlo (el personal pierde el acceso). Ver root-restaurantes.service.spec.
+    describe('con un turno de caja abierto en una de sus sucursales (B-20)', () => {
+      it('la baja responde 409 diciendo cuál sucursal, y no cambia nada ni deja registro', async () => {
+        tx.turno.findFirst.mockResolvedValue({ restaurante: { nombre: 'Centro' } })
+
+        const baja = servicio.cambiarEstado('marca-1', false, ROOT_USER)
+
+        await expect(baja).rejects.toThrow(ConflictException)
+        await expect(baja).rejects.toThrow('No se puede dar de baja la marca «La Parrilla»: la sucursal «Centro» tiene un turno de caja abierto')
+        expect(tx.marca.update).not.toHaveBeenCalled()
+        expect(tx.historialRoot.create).not.toHaveBeenCalled()
+      })
+
+      it('mira los turnos abiertos de las sucursales de esa marca, y pide solo el nombre de la sucursal', async () => {
+        await servicio.cambiarEstado('marca-1', false, ROOT_USER)
+
+        expect(tx.turno.findFirst).toHaveBeenCalledWith({
+          where: { cerradoEn: null, restaurante: { marcaId: 'marca-1' } },
+          select: { restaurante: { select: { nombre: true } } },
+        })
+      })
+
+      it('sin turnos abiertos, la baja sigue como siempre', async () => {
+        tx.turno.findFirst.mockResolvedValue(null)
+
+        await servicio.cambiarEstado('marca-1', false, ROOT_USER)
+
+        expect(tx.marca.update).toHaveBeenCalledTimes(1)
+      })
+
+      it('reactivar no mira los turnos', async () => {
+        marcaEnLaTransaccion({ id: 'marca-1', nombre: 'La Parrilla', activo: false })
+
+        await servicio.cambiarEstado('marca-1', true, ROOT_USER)
+
+        expect(tx.turno.findFirst).not.toHaveBeenCalled()
+      })
+    })
+
     // El nombre lo elige el dueño: un nombre larguísimo o con forma de hash no puede impedir que ROOT corte el acceso.
     it.each([
       ['larguísimo', 'x'.repeat(600), `${'x'.repeat(499)}…`],

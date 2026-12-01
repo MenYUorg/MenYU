@@ -186,9 +186,10 @@ export interface ArqueoDeCaja {
   metodos: FilaDeArqueo[]
 }
 
-// Lo que el cierre avisa sin bloquear: las mesas que quedaron con una sesión abierta (una vez cada una).
+// Lo que el cierre avisa sin bloquear: las mesas que quedaron con una sesión abierta (una vez cada una). `null`: el turno
+// se cerró, pero no se pudieron leer (no se sabe si quedó alguna).
 export interface AvisosDelCierre {
-  mesasAbiertas: { mesaId: string; mesaNumero: string; iniciadaEn: string }[]
+  mesasAbiertas: { mesaId: string; mesaNumero: string; iniciadaEn: string }[] | null
 }
 
 // La respuesta de POST /turnos/:id/cierre: el turno cerrado, el arqueo de cada caja (por nombre) y los avisos.

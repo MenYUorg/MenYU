@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { accesoDeTest, CUENTAS, MUNDO } from '../test/acceso-de-test'
 import { BaseDeCaja, baseDeCajaVacia, conectarBaseDeCaja } from '../test/caja-en-memoria'
@@ -366,6 +366,45 @@ describe('CierreService', () => {
         { mesaId: 'mesa-2', mesaNumero: '2', iniciadaEn: new Date('2026-11-10T20:00:00Z') },
         { mesaId: 'mesa-1', mesaNumero: '1', iniciadaEn: new Date('2026-11-10T22:00:00Z') },
       ])
+    })
+
+    it('si falla la lectura de después del commit, el cierre responde igual con mesasAbiertas null y lo deja en el log sin los valores del error', async () => {
+      // Arrange: la única llamada a sesionMesa.findMany del service es la de después de la transacción (el test de arriba lo verifica)
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+      prisma.sesionMesa.findMany.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('valor-sensible@ejemplo.com 99887766', { code: 'P2024', clientVersion: 'test' }),
+      )
+
+      // Act
+      const res = await cerrar(soloPrincipal())
+
+      // Assert
+      expect(res.avisos).toEqual({ mesasAbiertas: null })
+      expect(res.turno.cerradoEn).not.toBeNull()
+      expect(base.turnos[0].cerradoEn).toBeInstanceOf(Date)
+      expect(arqueosDe('ap-1')).toHaveLength(4)
+      expect(warn).toHaveBeenCalledTimes(1)
+      const mensaje = String(warn.mock.calls[0][0])
+      expect(mensaje).toContain('P2024')
+      expect(mensaje).not.toContain('valor-sensible')
+      expect(mensaje).not.toContain('99887766')
+      warn.mockRestore()
+    })
+
+    it('y un segundo cierre después de eso da 409: no se cierra dos veces', async () => {
+      // Arrange
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+      prisma.sesionMesa.findMany.mockRejectedValueOnce(new Error('se cayó la lectura'))
+      await cerrar(soloPrincipal())
+
+      // Act
+      const err = await errorDe(cerrar(soloPrincipal()))
+
+      // Assert
+      expect(err).toBeInstanceOf(ConflictException)
+      expect(err.message).toBe(MENSAJE_TURNO_CERRADO)
+      expect(arqueosDe('ap-1')).toHaveLength(4)
+      warn.mockRestore()
     })
   })
 })

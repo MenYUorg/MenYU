@@ -14,6 +14,7 @@ import { Separador } from '../components/Separador'
 import { useIngresoConGoogle } from '../flujo/useIngresoConGoogle'
 import { usePostLogin } from '../flujo/usePostLogin'
 import { ERROR_GENERICO, mensajeDeError } from '../lib/mensajes'
+import { tomarVuelta } from '../lib/vuelta'
 
 export type ModoContrasena = 'invitacion' | 'recuperacion'
 
@@ -85,7 +86,11 @@ export function DefinirContrasenaPage({ modo }: { modo: ModoContrasena }) {
         setErrores({ general: mensajeDeError(error) })
         return
       }
-      await continuar()
+      if (modo === 'invitacion') await continuar()
+      else {
+        const { data } = await clienteAuth().auth.getSession()
+        await continuar(tomarVuelta(data.session?.user.email))
+      }
     } catch (e) {
       setErrores({ general: mensajeDeError(e) })
     } finally {

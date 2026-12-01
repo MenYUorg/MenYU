@@ -29,9 +29,11 @@ import { HealthModule } from './health/health.module'
 import { RootModule } from './root/root.module'
 import { CajaModule } from './caja/caja.module'
 import { ComandasModule } from './comandas/comandas.module'
+import { moduloDeLogs } from './logging/logging'
 
 @Module({
   imports: [
+    moduloDeLogs(),
     PrismaModule,
     AuthModule,
     SupabaseAuthModule,

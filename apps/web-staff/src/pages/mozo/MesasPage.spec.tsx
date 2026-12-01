@@ -27,7 +27,12 @@ vi.mock('../../services/api', async (importOriginal) => ({
 /** Socket falso: guarda los handlers para poder "recibir" eventos del servidor. */
 const socket = {
   handlers: new Map<string, (dato?: unknown) => void>(),
-  on: vi.fn((evento: string, fn: (dato?: unknown) => void) => { socket.handlers.set(evento, fn) }),
+  // La pantalla y el que vigila la conexión escuchan el mismo evento: se llaman los dos
+  on: vi.fn((evento: string, fn: (dato?: unknown) => void) => {
+    const anterior = socket.handlers.get(evento)
+    socket.handlers.set(evento, anterior ? (dato?: unknown) => { anterior(dato); fn(dato) } : fn)
+  }),
+  off: vi.fn(),
   emit: vi.fn(),
   disconnect: vi.fn(),
 }
@@ -108,6 +113,116 @@ afterEach(() => {
 })
 
 describe('MesasPage (mozo)', () => {
+  // B-26 y B-27 de docs/calidad/revision-bugs: una mesa cobrada seguía "Ocupada", una abierta por un comensal no aparecía
+  // ocupada y, tras un corte, la pantalla quedaba con lo viejo.
+  describe('el plano del salón se mantiene al día', () => {
+    const OCUPADA_2 = () => mesa('m2', '2', 'ocupada')
+
+    it('una mesa cobrada se libera, igual que una cerrada', async () => {
+      sesionesApi.getActiva.mockResolvedValue(sesion('ses-2'))
+      await abrirConMesas([OCUPADA_2()])
+      expect(await screen.findByText(/12.500/)).toBeInTheDocument()
+
+      recibir('sesion:cobrada', { sesionId: 'ses-2' })
+
+      expect(screen.queryByText(/12.500/)).not.toBeInTheDocument()
+    })
+
+    it.each(['sesion:abierta', 'connect'])('con %s (una mesa que se abre, o al volver de un corte) vuelve a pedir las mesas', async (evento) => {
+      await abrirConMesas([mesa('m1', '1', 'libre')])
+      if (evento === 'connect') recibir('disconnect', 'transport close')
+      mesasApi.getAll.mockResolvedValue([mesa('m1', '1', 'ocupada')])
+      sesionesApi.getActiva.mockResolvedValue(sesion('ses-1'))
+
+      recibir(evento, evento === 'connect' ? undefined : { sesionId: 'ses-1', mesaId: 'm1' })
+
+      expect(await screen.findByText(/12.500/)).toBeInTheDocument()
+      expect(mesasApi.getAll).toHaveBeenCalledTimes(2)
+      expect(llamadosApi.getAll).toHaveBeenCalledTimes(evento === 'connect' ? 2 : 1)
+    })
+
+    it('la primera conexión no vuelve a pedir nada: ya se pidió al abrir', async () => {
+      await abrirConMesas([mesa('m1', '1', 'libre')])
+
+      recibir('connect')
+
+      expect(mesasApi.getAll).toHaveBeenCalledTimes(1)
+    })
+
+    it('el detalle abierto sigue a su mesa: si al volver a pedirlas está libre, lo dice y no deja cerrar', async () => {
+      await abrirConMesas([OCUPADA_2()])
+      fireEvent.click(tile('2'))
+      await screen.findByText('Pedidos de la sesión')
+      mesasApi.getAll.mockResolvedValue([mesa('m2', '2', 'libre')])
+
+      recibir('disconnect', 'transport close')
+      recibir('connect')
+
+      expect(await screen.findByText('Mesa disponible')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Cerrar sesión/ })).toBeDisabled()
+    })
+
+    it('el detalle de una mesa libre que se abre muestra su sesión', async () => {
+      await abrirConMesas([mesa('m2', '2', 'libre')])
+      fireEvent.click(tile('2'))
+      mesasApi.getAll.mockResolvedValue([OCUPADA_2()])
+
+      recibir('sesion:abierta', { sesionId: 'ses-2', mesaId: 'm2' })
+
+      expect(await screen.findByText('Pedidos de la sesión')).toBeInTheDocument()
+    })
+
+    it('con ?mesaId, volver a la grilla no se deshace cuando se vuelven a pedir las mesas', async () => {
+      mesasApi.getAll.mockResolvedValue([OCUPADA_2()])
+      abrir('/mozo/mesas?mesaId=m2')
+      await screen.findByText('Pedidos de la sesión')
+      fireEvent.click(document.querySelector('.lucide-chevron-left')!.closest('button')!)
+
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'x', mesaId: 'y' }) })
+
+      expect(mesasApi.getAll).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('Pedidos de la sesión')).not.toBeInTheDocument()
+      expect(tile('2')).toBeInTheDocument()
+    })
+
+    it('si dos lecturas se cruzan queda la más nueva, llegue cuando llegue', async () => {
+      await abrirConMesas([mesa('m1', '1', 'libre'), mesa('m2', '2', 'libre')])
+      let llegarLaPrimera!: (m: Mesa[]) => void
+      mesasApi.getAll
+        .mockReturnValueOnce(new Promise<Mesa[]>((resolver) => { llegarLaPrimera = resolver }))
+        .mockResolvedValueOnce([mesa('m1', '1', 'ocupada'), mesa('m2', '2', 'ocupada')])
+
+      recibir('sesion:abierta', { sesionId: 'ses-1', mesaId: 'm1' })
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'ses-2', mesaId: 'm2' }) })
+      await act(async () => { llegarLaPrimera([mesa('m1', '1', 'ocupada'), mesa('m2', '2', 'libre')]) })
+
+      expect(within(tile('2')).getByText('Ocupada')).toBeInTheDocument()
+    })
+
+    it('si la primera lectura se cruza con un aviso, la carga termina igual', async () => {
+      let llegarLaPrimera!: (m: Mesa[]) => void
+      mesasApi.getAll
+        .mockReturnValueOnce(new Promise<Mesa[]>((resolver) => { llegarLaPrimera = resolver }))
+        .mockResolvedValueOnce([mesa('m1', '1', 'ocupada')])
+      abrir()
+      expect(screen.getByText('Cargando mesas...')).toBeInTheDocument()
+
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'ses-1', mesaId: 'm1' }) })
+      await act(async () => { llegarLaPrimera([mesa('m1', '1', 'libre')]) })
+
+      expect(screen.queryByText('Cargando mesas...')).not.toBeInTheDocument()
+      expect(within(tile('1')).getByText('Ocupada')).toBeInTheDocument()
+    })
+
+    it('cuando otro mozo atiende un llamado, vuelve a pedir los llamados', async () => {
+      await abrirConMesas([mesa('m1', '1', 'libre')])
+
+      recibir('waiter:attended', { llamadoId: 'll-1', sesionId: 'ses-1' })
+
+      expect(llamadosApi.getAll).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('sin restaurante no consulta ni se conecta; el encabezado vuelve al panel', () => {
     reiniciarContexto()
 

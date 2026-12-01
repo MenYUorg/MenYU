@@ -160,7 +160,7 @@ PagarPage (la original, sin selector de modo inline) + [Dividir la cuenta]
 - El segundo diálogo de `App.tsx` ("Sesión finalizada", `setSesionCerrada`) es código muerto: nunca se dispara.
 - `api.payments.initiate` apunta a un endpoint que ya no existe en el backend.
 - `DIRECT_URL` en `.env.qa` apunta al pooler igual que `DATABASE_URL`, así que no cumple su función de saltear PgBouncer.
-- `prisma.config.ts` pisa `package.json#prisma`; el seed funciona igual pero hay que migrarlo a `migrations.seed` antes de Prisma 7.
+- (Resuelto) El seed se migró de `package.json#prisma` a `migrations.seed` en `prisma.config.ts`.
 
 **Estado de infraestructura:** Railway está caído (trial vencido), así que el deploy de staging no corre. La migración `20260906183320_division_pagos_campos` se aplicó a mano en Supabase, con su registro en `_prisma_migrations` y el checksum real, así que Railway no la va a reaplicar cuando vuelva. Para aplicarla hubo que vaciar la tabla `comensal` en QA (143 filas del backfill de agosto, con hasta 36 "Invitado" en una misma sesión) porque el índice único habría fallado; los 139 pagos quedaron intactos con `comensal_id` en NULL.
 

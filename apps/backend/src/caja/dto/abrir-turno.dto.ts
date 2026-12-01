@@ -3,6 +3,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { Type } from 'class-transformer'
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsNumber, IsUUID, Max, Min, ValidateIf, ValidateNested } from 'class-validator'
 import { TextoOpcional } from '../../common/texto-libre'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 /** El tope de una columna Decimal(10,2): un valor mayor desborda en la base (un 500). */
 export const MAX_MONTO = 99_999_999.99
@@ -16,7 +17,8 @@ export class CajaDeLaAperturaDto {
   cajaId!: string
 
   @ApiProperty({ example: 20000, minimum: 0, maximum: MAX_MONTO, description: 'Hasta 2 decimales' })
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   @Max(MAX_MONTO)
   fondoInicial!: number

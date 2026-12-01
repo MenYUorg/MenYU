@@ -26,7 +26,12 @@ vi.mock('../../services/impresora', () => ({
 /** Socket falso: guarda los handlers para poder "recibir" eventos del servidor. */
 const socket = {
   handlers: new Map<string, (dato?: unknown) => void>(),
-  on: vi.fn((evento: string, fn: (dato?: unknown) => void) => { socket.handlers.set(evento, fn) }),
+  // La pantalla y el que vigila la conexión escuchan el mismo evento: se llaman los dos
+  on: vi.fn((evento: string, fn: (dato?: unknown) => void) => {
+    const anterior = socket.handlers.get(evento)
+    socket.handlers.set(evento, anterior ? (dato?: unknown) => { anterior(dato); fn(dato) } : fn)
+  }),
+  off: vi.fn(),
   emit: vi.fn(),
   disconnect: vi.fn(),
 }
@@ -103,6 +108,22 @@ beforeEach(() => {
 })
 
 describe('PedidosPage (mozo)', () => {
+  // B-26: tras un corte, la pantalla quedaba con los pedidos viejos
+  it('al recuperar la conexión vuelve a pedir los pedidos', async () => {
+    pedidosApi.getByRestaurante.mockResolvedValue([])
+    render(
+      <MemoryRouter>
+        <PedidosPage />
+      </MemoryRouter>,
+    )
+    await vi.waitFor(() => expect(pedidosApi.getByRestaurante).toHaveBeenCalledTimes(3))
+
+    act(() => { socket.handlers.get('disconnect')!('transport close') })
+    await act(async () => { socket.handlers.get('connect')!() })
+
+    expect(pedidosApi.getByRestaurante).toHaveBeenCalledTimes(6)
+  })
+
   it.each([
     ['MOZO', true],
     ['JEFE_SALON', true],
@@ -212,6 +233,59 @@ describe('PedidosPage (mozo)', () => {
       recibir('order:updated', { ...nuevo, estado: 'entregado' })
       expect(screen.queryByText('Mesa 4')).not.toBeInTheDocument()
     })
+
+    describe('order:edited (la edición de otro mozo)', () => {
+      const conCantidadEditada = (p: PedidoRico, cantidadEditada: number): PedidoRico =>
+        ({ ...p, items: [{ ...p.items[0], cantidadEditada }, p.items[1]] })
+
+      it('actualiza la tarjeta sin recargar: la cantidad que quedó, lo quitado y "Editado"', async () => {
+        await abrirCon()
+        expect(within(tarjeta('1')).getByText('Pendiente')).toBeInTheDocument()
+
+        recibir('order:edited', conCantidadEditada(PENDIENTE, 1))
+
+        expect(within(tarjeta('1')).getByText('Pendiente · Editado')).toBeInTheDocument()
+        // De 2 quedó 1: la línea vigente y, tachada, la que se quitó.
+        expect(within(tarjeta('1')).getAllByText('1× Milanesa')).toHaveLength(2)
+        expect(screen.getAllByText('Mesa 1')).toHaveLength(1)
+      })
+
+      it('recibirlo dos veces deja una sola tarjeta', async () => {
+        await abrirCon()
+        const editado = conCantidadEditada(PENDIENTE, 1)
+
+        recibir('order:edited', editado)
+        recibir('order:edited', editado)
+
+        expect(screen.getAllByText('Mesa 1')).toHaveLength(1)
+      })
+
+      it('un pedido anulado sale del tablero', async () => {
+        await abrirCon()
+
+        recibir('order:edited', { ...EN_PREP, estado: 'anulado' })
+
+        expect(screen.queryByText('Mesa 2')).not.toBeInTheDocument()
+        expect(screen.getByText('Mesa 1')).toBeInTheDocument()
+      })
+
+      it('uno que no estaba aparece en su columna', async () => {
+        await abrirCon([PENDIENTE], [], [])
+
+        recibir('order:edited', pedido('otro-5', 'en_preparacion'))
+
+        expect(within(tarjeta('5')).getByText('En preparación')).toBeInTheDocument()
+      })
+
+      it('uno con un updatedAt anterior al que está no cambia nada: la tarjeta no retrocede de listo a en preparación', async () => {
+        await abrirCon()
+
+        recibir('order:edited', { ...LISTO, estado: 'en_preparacion', updatedAt: hace(60) })
+
+        expect(within(tarjeta('3')).getByText('Listo')).toBeInTheDocument()
+        expect(within(tarjeta('3')).queryByText('En preparación')).not.toBeInTheDocument()
+      })
+    })
   })
 
   describe('sin impresora (se imprime en Cocina)', () => {
@@ -306,6 +380,25 @@ describe('PedidosPage (mozo)', () => {
       fireEvent.change(within(modalEdicion()).getByPlaceholderText('Describí el motivo de la edición…'), { target: { value: 'Anular' } })
       fireEvent.click(within(modalEdicion()).getByRole('button', { name: 'Guardar edición' }))
       await vi.waitFor(() => expect(screen.queryByText('Mesa 2')).not.toBeInTheDocument())
+    })
+
+    it('la respuesta de la edición con un updatedAt anterior al del pedido no lo hace retroceder', async () => {
+      // La respuesta HTTP tarda: antes de que llegue, un order:updated ya pasó el pedido a listo.
+      let responder!: (p: PedidoRico) => void
+      pedidosApi.editarItem.mockReturnValueOnce(new Promise<PedidoRico>((resolve) => { responder = resolve }) as never)
+      await abrirCon()
+      fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'Editar pedido' }))
+      fireEvent.click(within(modalEdicion()).getAllByRole('button', { name: '−' })[0])
+      fireEvent.change(within(modalEdicion()).getByPlaceholderText('Describí el motivo de la edición…'), { target: { value: 'Pidió menos' } })
+      fireEvent.click(within(modalEdicion()).getByRole('button', { name: 'Guardar edición' }))
+      await vi.waitFor(() => expect(pedidosApi.editarItem).toHaveBeenCalled())
+      recibir('order:updated', { ...PENDIENTE, estado: 'listo', updatedAt: hace(1) })
+      expect(within(tarjeta('1')).getByText('Listo')).toBeInTheDocument()
+
+      await act(async () => { responder({ ...PENDIENTE, estado: 'pendiente', updatedAt: hace(60) }) })
+
+      expect(within(tarjeta('1')).getByText('Listo')).toBeInTheDocument()
+      expect(within(tarjeta('1')).queryByText('Pendiente')).not.toBeInTheDocument()
     })
 
     it('más de 50 palabras no deja guardar; los errores del servidor se muestran', async () => {

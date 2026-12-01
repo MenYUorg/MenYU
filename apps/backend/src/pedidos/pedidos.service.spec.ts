@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing'
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { PedidosService } from './pedidos.service'
@@ -17,11 +17,19 @@ const mockPrisma = {
   $transaction: jest.fn(),
 }
 const mockJwt = { verify: jest.fn(), sign: jest.fn() }
-const mockGateway = { emitOrderEdited: jest.fn(), emitOrderNew: jest.fn() }
+const mockGateway = {
+  emitOrderEdited: jest.fn(),
+  emitOrderNew: jest.fn(),
+  emitOrderUpdated: jest.fn(),
+  emitOrderUpdatedToSesion: jest.fn(),
+}
 
 function createTxMock() {
   return {
-    pedidoItem: { update: jest.fn() },
+    // La edición escribe la sesión (si sigue activa) y mira los cobros aprobados dentro de su transacción (B-15)
+    sesionMesa: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    pago: { count: jest.fn().mockResolvedValue(0) },
+    pedidoItem: { update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     pedido: { update: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ estado: 'pendiente', items: [] }) },
     pedidoEdicion: { create: jest.fn() },
     $queryRaw: jest.fn(),
@@ -54,6 +62,7 @@ describe('PedidosService', () => {
     }
     const pedidoBase = (pagos: { id: string }[]) => ({
       id: 'ped-1',
+      sesionId: 'ses-1',
       estado: 'pendiente',
       mesa: { restauranteId: REST },
       sesion: { pagos },
@@ -108,6 +117,135 @@ describe('PedidosService', () => {
       expect(r).toMatchObject({ id: 'ped-1' })
     })
 
+    // B-15: la lectura de los pagos de arriba es de antes de la transacción. Si el cobro de la mesa entra en el medio, la
+    // edición cambiaba las cantidades de un pedido ya cobrado y el pago quedaba por un monto que no coincide con el total.
+    describe('la mesa se cobra mientras se edita', () => {
+      it('toma la sesión primero y recién después mira los cobros: así ve el que entró en el medio', async () => {
+        mockPrisma.pedido.findUnique
+          .mockResolvedValueOnce(pedidoBase([]))
+          .mockResolvedValueOnce({ id: 'ped-1', mesa: { numero: '5' }, items: [], ediciones: [] })
+        const orden: string[] = []
+        tx.sesionMesa.updateMany.mockImplementation(async () => (orden.push('sesion'), { count: 1 }))
+        tx.pago.count.mockImplementation(async () => (orden.push('cobros'), 0))
+        tx.pedidoItem.update.mockImplementation(async () => (orden.push('edicion'), {}))
+
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        expect(orden).toEqual(['sesion', 'cobros', 'edicion'])
+        expect(tx.sesionMesa.updateMany).toHaveBeenCalledWith({
+          where: { id: 'ses-1', estado: 'activa' },
+          data: { estado: 'activa' },
+        })
+        expect(tx.pago.count).toHaveBeenCalledWith({ where: { sesionId: 'ses-1', estado: 'aprobado' } })
+      })
+
+      it('si el cobro entró en el medio, no edita nada, no audita y no avisa', async () => {
+        mockPrisma.pedido.findUnique.mockResolvedValueOnce(pedidoBase([])) // cuando se leyó, todavía sin cobro
+        tx.pago.count.mockResolvedValue(1) // y ya cobrado cuando se escribe
+
+        const promesa = service.editarPedido('ped-1', DTO, GERENTE)
+
+        await expect(promesa).rejects.toThrow('La mesa ya tiene un cobro registrado y el pedido no puede editarse.')
+        expect(tx.pedidoItem.update).not.toHaveBeenCalled()
+        expect(tx.pedidoEdicion.create).not.toHaveBeenCalled()
+        expect(mockGateway.emitOrderEdited).not.toHaveBeenCalled()
+      })
+    })
+
+    // B-18: el comensal veía las cantidades viejas hasta recargar. Ahora se entera en vivo, pero lo que le llega NO lleva la
+    // edición: ahí van la justificación del mozo y su nombre, que son del personal. (Antes, cuando la edición dejaba el pedido
+    // listo, `order:updated` le llevaba la edición completa a la sala de la mesa.)
+    describe('el comensal se entera de que le editaron el pedido (B-18)', () => {
+      const RESULTADO = {
+        id: 'ped-1',
+        sesionId: 'ses-1',
+        estado: 'en_preparacion',
+        mesa: { numero: '5' },
+        items: [{ id: 'item-1', cantidad: 3, cantidadEditada: 1 }],
+        // Una edición como la devuelve la base: la justificación y el editor son del personal
+        ediciones: [
+          {
+            id: 'ed-1',
+            justificacion: 'El cliente se arrepintió',
+            creadoEn: new Date('2026-11-30T20:00:00Z'),
+            usuarioId: 'u-1',
+            mozoId: 'm-1',
+            usuario: { nombre: 'Ana Mozo' },
+            mozo: { nombre: 'Ana Mozo' },
+            itemsEliminados: [],
+          },
+        ],
+      }
+
+      beforeEach(() => {
+        mockPrisma.pedido.findUnique.mockResolvedValueOnce(pedidoBase([])).mockResolvedValueOnce(RESULTADO)
+      })
+
+      it('se lo avisa a la sala de su mesa con el pedido SIN las ediciones', async () => {
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        expect(mockGateway.emitOrderUpdatedToSesion).toHaveBeenCalledTimes(1)
+        const [sesionId, payload] = mockGateway.emitOrderUpdatedToSesion.mock.calls[0]
+        expect(sesionId).toBe('ses-1')
+        expect(payload).not.toHaveProperty('ediciones')
+        expect(JSON.stringify(payload)).not.toContain('El cliente se arrepintió')
+        expect(JSON.stringify(payload)).not.toContain('Ana Mozo')
+        expect(payload).toMatchObject({ id: 'ped-1', items: [{ cantidad: 3, cantidadEditada: 1 }] })
+      })
+
+      it('el personal sigue recibiendo la edición completa por order:edited', async () => {
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        // El personal recibe la edición completa (con la justificación y el editor)
+        const [restauranteId, payload] = mockGateway.emitOrderEdited.mock.calls[0]
+        expect(restauranteId).toBe(REST)
+        expect(payload.ediciones).toHaveLength(1)
+        expect(payload.ediciones[0]).toMatchObject({ justificacion: 'El cliente se arrepintió', editor: { nombre: 'Ana Mozo' } })
+        expect(mockGateway.emitOrderUpdated).not.toHaveBeenCalled() // el pedido no se cerró: el aviso va solo a la mesa
+      })
+
+      it('si la edición deja el pedido listo, order:updated (que también llega a la mesa) va sin las ediciones', async () => {
+        tx.pedido.findUniqueOrThrow.mockResolvedValue({ estado: 'en_preparacion', items: [] }) // nada pendiente: se cierra
+
+        await service.editarPedido('ped-1', DTO, GERENTE)
+
+        expect(mockGateway.emitOrderUpdated).toHaveBeenCalledTimes(1)
+        const [restauranteId, payload] = mockGateway.emitOrderUpdated.mock.calls[0]
+        expect(restauranteId).toBe(REST)
+        expect(payload).not.toHaveProperty('ediciones')
+        // y no se avisa dos veces a la mesa: ya la cubre order:updated
+        expect(mockGateway.emitOrderUpdatedToSesion).not.toHaveBeenCalled()
+      })
+
+      it('la anulación de todo el pedido también se le avisa a la mesa', async () => {
+        const anular = { justificacion: 'Se terminó el plato', ediciones: [{ pedidoItemId: 'item-1', cantidadNueva: 0 }] }
+
+        await service.editarPedido('ped-1', anular, GERENTE)
+
+        expect(mockGateway.emitOrderUpdatedToSesion).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    it('un mismo ítem dos veces en la edición se rechaza: la auditoría no quedaría con dos "antes" iguales', async () => {
+      mockPrisma.pedido.findUnique.mockResolvedValueOnce(pedidoBase([]))
+
+      const promesa = service.editarPedido(
+        'ped-1',
+        {
+          justificacion: 'Se equivocó',
+          ediciones: [
+            { pedidoItemId: 'item-1', cantidadNueva: 2 },
+            { pedidoItemId: 'item-1', cantidadNueva: 0 },
+          ],
+        },
+        GERENTE,
+      )
+
+      await expect(promesa).rejects.toThrow(BadRequestException)
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled()
+      expect(tx.pedidoEdicion.create).not.toHaveBeenCalled()
+    })
+
     it('la consulta pide los pagos aprobados de la sesión y ya no navega asignaciones → comensal → pagos', async () => {
       mockPrisma.pedido.findUnique.mockResolvedValueOnce(pedidoBase([{ id: 'pago-1' }]))
 
@@ -122,6 +260,17 @@ describe('PedidosService', () => {
   })
 
   describe('listarPorEstado', () => {
+    // B-25: sin `estado`, Prisma ignora el filtro y devolvía todos los pedidos históricos del restaurante.
+    it.each([[undefined], [''], ['cualquier-cosa']])('con estado %j responde 400 y no consulta la base', async (estado) => {
+      await expect(service.listarPorEstado('rest-1', estado as unknown as string)).rejects.toThrow(BadRequestException)
+      expect(mockPrisma.pedido.findMany).not.toHaveBeenCalled()
+    })
+
+    it.each(['pendiente', 'en_preparacion', 'listo', 'entregado', 'anulado'])('acepta el estado %s', async (estado) => {
+      mockPrisma.pedido.findMany.mockResolvedValue([])
+      await expect(service.listarPorEstado('rest-1', estado)).resolves.toEqual([])
+    })
+
     const pedido = (id: string, pagos: { id: string }[], items: { id: string }[] = [{ id: 'i1' }]) => ({
       id,
       estado: 'listo',
@@ -165,7 +314,8 @@ describe('PedidosService', () => {
   //
   // confirmar (comensal) y crearStaff (mozo o gerente) arman el precioUnitario que queda guardado en el
   // pedido: parten del precio vigente (con descuento si el ítem lo tiene) y los extras se cobran a precio
-  // normal. QUITAR conserva el comportamiento de cada camino: confirmar resta el extra y crearStaff no.
+  // normal. Quitar un ingrediente no cambia el precio en ninguno de los dos (confirmar lo restaba, sin tope de cantidad:
+  // B-08 de docs/calidad/revision-bugs).
 
   describe('precio de cobro con descuentos', () => {
     const ITEM_EN_BD = {
@@ -180,11 +330,15 @@ describe('PedidosService', () => {
       esAgregable: true,
       esRemovible: true,
       precioExtra: new Prisma.Decimal('150.00'),
+      cantidadMax: 3,
     }
 
     function createTxPedidoMock() {
       return {
-        sesionMesa: { findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }) },
+        sesionMesa: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
         itemMenu: { findFirst: jest.fn() },
         itemIngrediente: { findUnique: jest.fn().mockResolvedValue(ING_QUESO) },
         pedido: { create: jest.fn().mockResolvedValue({ id: 'ped-1', mesa: { numero: '5' }, items: [] }) },
@@ -238,12 +392,59 @@ describe('PedidosService', () => {
         expect(precioGuardado(tx)).toEqual([1500]) // 1200 + 150 × 2
       })
 
-      it('quitar un ingrediente mantiene el comportamiento actual (resta el extra) sobre el precio con descuento', async () => {
+      // B-08: antes restaba el extra al quitar, y con una cantidad grande el precio quedaba negativo y se llevaba puesto el
+      // total de la mesa. Quitar no cambia el precio (como en POST /orders y en el pedido del salón).
+      it('quitar un ingrediente no altera el precio, ni con descuento', async () => {
         tx.itemMenu.findFirst.mockResolvedValue({ ...ITEM_EN_BD, precioDescuento: 1200 })
 
         await service.confirmar('Bearer token', dtoConItem(1, mods('QUITAR', 1)))
 
-        expect(precioGuardado(tx)).toEqual([1050]) // 1200 - 150
+        expect(precioGuardado(tx)).toEqual([1200])
+      })
+
+      it('quitar con una cantidad enorme (el ataque de B-08) se rechaza: ya no deja un precio negativo', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(ITEM_EN_BD)
+
+        await expect(service.confirmar('Bearer token', dtoConItem(1, mods('QUITAR', 1000)))).rejects.toThrow(BadRequestException)
+        expect(tx.pedido.create).not.toHaveBeenCalled()
+        expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['más unidades que el máximo del ingrediente (3)', 4],
+        ['0 unidades', 0],
+        ['una cantidad con decimales', 1.5],
+      ])('agregar %s se rechaza', async (_caso, cantidad) => {
+        tx.itemMenu.findFirst.mockResolvedValue(ITEM_EN_BD)
+
+        await expect(service.confirmar('Bearer token', dtoConItem(1, mods('AGREGAR', cantidad)))).rejects.toThrow(BadRequestException)
+        expect(tx.pedido.create).not.toHaveBeenCalled()
+      })
+
+      it('el mismo ingrediente dos veces en un plato se rechaza con 400', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(ITEM_EN_BD)
+        const repetido = [...mods('AGREGAR', 1), ...mods('QUITAR', 1)]
+
+        await expect(service.confirmar('Bearer token', dtoConItem(1, repetido))).rejects.toThrow(BadRequestException)
+      })
+
+      it('un plato dado de baja (no disponible) no se pide: la consulta filtra por `disponible`', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(null)
+
+        await expect(service.confirmar('Bearer token', dtoConItem())).rejects.toThrow(NotFoundException)
+        expect(tx.itemMenu.findFirst).toHaveBeenCalledWith({ where: { id: 'item-1', restauranteId: 'rest-1', disponible: true } })
+      })
+
+      // B-15: el chequeo de sesión activa de más arriba es una lectura sin lock; si el salón cierra la mesa entre esa lectura
+      // y el insert, el pedido entraba a una mesa cobrada. Ahora toma la sesión (solo si sigue activa) en la transacción.
+      it('si la mesa se cerró entre el chequeo y la transacción, no crea el pedido ni avisa a cocina', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(ITEM_EN_BD)
+        tx.sesionMesa.updateMany.mockResolvedValue({ count: 0 })
+
+        await expect(service.confirmar('Bearer token', dtoConItem())).rejects.toThrow(new BadRequestException('La sesión no está activa'))
+        expect(tx.pedido.create).not.toHaveBeenCalled()
+        expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
+        expect(tx.sesionMesa.updateMany).toHaveBeenCalledWith({ where: { id: 'ses-1', estado: 'activa' }, data: { estado: 'activa' } })
       })
 
       it('un descuento guardado que no es válido contra el precio base se ignora: se cobra el base', async () => {
@@ -313,6 +514,29 @@ describe('PedidosService', () => {
 
         expect(precioGuardado(tx)).toEqual([1500])
       })
+
+      it('agregar más unidades que el máximo del ingrediente se rechaza, como en el pedido del comensal', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(ITEM_EN_BD)
+
+        await expect(service.crearStaff(dtoConItem(1, mods('AGREGAR', 4)), MOZO)).rejects.toThrow(BadRequestException)
+        expect(tx.pedido.create).not.toHaveBeenCalled()
+      })
+
+      it('un plato dado de baja (no disponible) no se pide: la consulta filtra por `disponible`', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(null)
+
+        await expect(service.crearStaff(dtoConItem(), MOZO)).rejects.toThrow(NotFoundException)
+        expect(tx.itemMenu.findFirst).toHaveBeenCalledWith({ where: { id: 'item-1', restauranteId: REST, disponible: true } })
+      })
+
+      it('si la mesa se cerró entre el chequeo y la transacción (B-15), no crea el pedido ni avisa a cocina', async () => {
+        tx.itemMenu.findFirst.mockResolvedValue(ITEM_EN_BD)
+        tx.sesionMesa.updateMany.mockResolvedValue({ count: 0 })
+
+        await expect(service.crearStaff(dtoConItem(), MOZO)).rejects.toThrow(new BadRequestException('La sesión no está activa'))
+        expect(tx.pedido.create).not.toHaveBeenCalled()
+        expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
+      })
     })
   })
 
@@ -334,7 +558,10 @@ describe('PedidosService', () => {
 
     beforeEach(() => {
       tx = {
-        sesionMesa: { findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }) },
+        sesionMesa: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
         itemMenu: { findFirst: jest.fn(({ where }: any) => Promise.resolve(PLATOS[where.id])) },
         itemIngrediente: { findUnique: jest.fn() },
         pedido: { create: jest.fn().mockResolvedValue({ id: 'ped-1', mesa: { numero: '5' }, items: [] }) },

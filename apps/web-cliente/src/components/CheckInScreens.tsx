@@ -74,6 +74,8 @@ interface CheckInFalloScreenProps {
   /** El restaurante del link del QR (`restaurantId`). Sin él no se sabe de quién es la mesa y hay que elegirlo en la lista. */
   restauranteId: string | null
   onReintentar: () => void
+  /** Lo que respondió el servidor cuando el motivo no es la conexión (un 429): reemplaza al texto de `red`. */
+  aviso?: string | null
 }
 
 const TEXTOS: Record<MotivoFalloCheckIn, { titulo: string; texto: string }> = {
@@ -95,8 +97,8 @@ const TEXTOS: Record<MotivoFalloCheckIn, { titulo: string; texto: string }> = {
  * `/check-in` cuando la mesa no se pudo abrir. La salida es el PIN del restaurante del link (va a su pantalla de
  * ingreso a mesa con el campo ya abierto); si no hubo conexión, lo primero es "Reintentar".
  */
-export function CheckInFalloScreen({ motivo, restauranteId, onReintentar }: CheckInFalloScreenProps) {
-  const { titulo, texto } = TEXTOS[motivo]
+export function CheckInFalloScreen({ motivo, restauranteId, onReintentar, aviso }: CheckInFalloScreenProps) {
+  const { titulo, texto } = aviso ? { titulo: TEXTOS.qr.titulo, texto: aviso } : TEXTOS[motivo]
   const principalEsElPin = motivo === 'qr'
 
   const salidaPin = restauranteId ? (

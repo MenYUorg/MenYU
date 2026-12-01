@@ -6,9 +6,9 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  IsUrl,
   Min,
 } from 'class-validator'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 export class CreateItemDto {
   @ApiProperty({ example: 'uuid-del-restaurante' })
@@ -21,7 +21,8 @@ export class CreateItemDto {
   nombre!: string
 
   @ApiProperty({ example: 1500.00 })
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   precioBase!: number
 
@@ -44,9 +45,4 @@ export class CreateItemDto {
   @IsOptional()
   @IsBoolean()
   disponible?: boolean
-
-  @ApiPropertyOptional({ example: 'https://storage.example.com/imagen.jpg' })
-  @IsOptional()
-  @IsUrl()
-  imagenUrl?: string
 }
