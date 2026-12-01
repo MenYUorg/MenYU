@@ -34,7 +34,7 @@ const CODIGO_KEY      = 'menyu_codigo_sesion'
 const MODO_KEY        = 'menyu_modo_sesion'
 const ANFITRION_KEY   = 'menyu_es_anfitrion'
 
-export const useSessionStore = create<SessionStore>()((set) => ({
+export const useSessionStore = create<SessionStore>()((set, get) => ({
   sesionId:      sessionStorage.getItem(SESION_KEY),
   mesaId:        sessionStorage.getItem(MESA_KEY),
   restauranteId: sessionStorage.getItem(RESTAURANTE_KEY),
@@ -51,6 +51,8 @@ export const useSessionStore = create<SessionStore>()((set) => ({
     set({ loading: true, error: null, errorStatus: null })
     try {
       const result = await api.sessions.open(params)
+      // El comensal guardado es de una mesa en particular: en otra sesión el servidor no lo reconoce (B-53)
+      if (result.sesionId !== get().sesionId) useComensalStore.getState().reset()
       sessionStorage.setItem(SESION_KEY, result.sesionId)
       sessionStorage.setItem(MESA_KEY, result.mesaId)
       sessionStorage.setItem(JWT_KEY, result.jwt)

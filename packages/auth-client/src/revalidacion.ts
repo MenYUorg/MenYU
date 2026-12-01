@@ -1,4 +1,4 @@
-import { isAuthApiError, type AuthError } from '@supabase/supabase-js'
+import { isAuthApiError, isAuthRetryableFetchError, type AuthError } from '@supabase/supabase-js'
 import { useEffect, useRef } from 'react'
 import { clienteAuth } from './cliente'
 
@@ -53,9 +53,13 @@ export function useRevalidarSesion(
 
     const revisar = async (conSupabase: boolean) => {
       try {
-        const { data } = await auth.getSession()
+        const { data, error: alLeer } = await auth.getSession()
         if (!vigente) return
-        if (!data.session) return terminar('alPerderla')
+        if (!data.session) {
+          // Con el token vencido y sin red contesta "sin sesión", pero la sesión sigue guardada: no es haberla perdido (B-44)
+          if (alLeer && isAuthRetryableFetchError(alLeer)) return
+          return terminar('alPerderla')
+        }
         if (data.session.user.id !== supabaseUserId) return terminar('alCambiarDeUsuario')
         if (!conSupabase) return
 

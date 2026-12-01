@@ -340,6 +340,17 @@ describe('SessionsService', () => {
       })
     })
 
+    // B-46: sin tope de personas por mesa: con uno, cualquiera con el QR la llenaba y dejaba afuera a los que están sentados
+    it('una mesa con mucha gente conectada igual deja entrar a quien escanea', async () => {
+      mockPrisma.mesa.findFirst.mockResolvedValue(MESA_ABIERTA)
+      mockPrisma.sesionMesa.findFirst.mockResolvedValue(SESION_ACTIVA)
+      mockPrisma.sesionMesaCliente.count.mockResolvedValue(150)
+      mockPrisma.sesionMesaCliente.findUnique.mockResolvedValue(null)
+      mockPrisma.sesionMesaCliente.create.mockResolvedValue({})
+
+      await expect(service.open({ tableCode: 'qr-abc' })).resolves.toMatchObject({ sesionId: SESION_ACTIVA.id })
+    })
+
     // Caracterización: el primer cliente de una sesión que abrió el staff (clienteId null, sin participantes) entra
     // sin código y queda como anfitrión, aun en modo seguro. Lo deciden sesionActiva.clienteId y la cantidad de
     // participantes de la sesión, no el cliente que entra.

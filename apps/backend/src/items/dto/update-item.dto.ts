@@ -10,7 +10,6 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  IsUrl,
   Max,
   Min,
 } from 'class-validator'
@@ -62,11 +61,6 @@ export class UpdateItemDto {
   @IsOptional()
   @IsBoolean()
   esRecomendado?: boolean
-
-  @ApiPropertyOptional({ example: 'https://storage.example.com/nueva-imagen.jpg' })
-  @IsOptional()
-  @IsUrl()
-  imagenUrl?: string
 
   // ── Datos para el asistente de mesa (docs/asistente/specs/asistente.md) ──
   // Todos opcionales: sin mandarlos no cambian y null los borra (el asistente dice que no tiene el dato).

@@ -74,12 +74,15 @@ function ContextoDeStaff({ children }: { children: ReactNode }) {
   const perfil = usePerfil()
   const cargarContexto = useContextoStore((s) => s.cargarContexto)
   const restaurantes = useContextoStore((s) => s.restaurantes)
+  const armado = useContextoStore((s) => s.perfil === perfil)
   const busquedaInicial = useRef(useLocation().search).current
 
   useEffect(() => {
     cargarContexto(perfil, preferenciaDeLaUrl(busquedaInicial))
   }, [cargarContexto, perfil, busquedaInicial])
 
+  // Hasta que el efecto arma el contexto la lista está vacía: sin esperar, aparecía un instante "no tenés restaurante" (B-59)
+  if (!armado) return <Loader />
   if (restaurantes.length === 0) return <SinRestaurante />
   return <>{children}</>
 }

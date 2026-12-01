@@ -21,14 +21,15 @@ const SESION_VENCIDA = 'Tu sesión venció. Ingresá de nuevo.'
 /**
  * Lo que pasa después de iniciar sesión (docs/auth/specs/auth.md, Fases 3 y 4b): GET /auth/me y, según la respuesta,
  * la pantalla de sin acceso, el `redirect` si es válido, la app del rol o el selector. Sin sesión vuelve a `listo` y
- * `continuar()` devuelve false.
+ * `continuar()` devuelve false. `vuelta` es un `redirect` ya validado para cuando la dirección no trae uno (el de quien
+ * recuperó la contraseña).
  */
 export function usePostLogin(inicial: EstadoIngreso = { tipo: 'listo' }) {
   const [estado, setEstado] = useState<EstadoIngreso>(inicial)
   const navigate = useNavigate()
   const { search } = useLocation()
 
-  const continuar = useCallback(async (): Promise<boolean> => {
+  const continuar = useCallback(async (vuelta: string | null = null): Promise<boolean> => {
     setEstado({ tipo: 'verificando' })
     try {
       const { data } = await clienteAuth().auth.getSession()
@@ -37,7 +38,7 @@ export function usePostLogin(inicial: EstadoIngreso = { tipo: 'listo' }) {
         return false
       }
 
-      const redirect = redirectValido(new URLSearchParams(search).get('redirect'))
+      const redirect = redirectValido(new URLSearchParams(search).get('redirect')) ?? vuelta
       const resultado = await obtenerPerfil(data.session.access_token)
       if (resultado.tipo === 'sin-acceso') {
         // Sin `Usuario`: la cuenta de un cliente o la de alguien a quien todavía no invitaron, que para Supabase son
@@ -61,7 +62,7 @@ export function usePostLogin(inicial: EstadoIngreso = { tipo: 'listo' }) {
       if (destino.tipo === 'ir') {
         irA(destino.url) // el estado queda en `verificando` hasta que el navegador cambia de página
       } else if (destino.tipo === 'elegir') {
-        navigate('/elegir', { replace: true, state: { opciones: destino.opciones } })
+        navigate('/elegir', { replace: true, state: { opciones: destino.opciones, usuario: data.session.user.id } })
       } else {
         navigate(conRedirect('/sin-acceso', search), { replace: true })
       }

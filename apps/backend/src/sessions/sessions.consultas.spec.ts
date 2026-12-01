@@ -426,7 +426,7 @@ describe('SessionsService: cierre y consultas del staff', () => {
         referenciaExterna: 'mp-123',
         fechaCobro: '2026-10-18T21:50:00.000Z',
         pagos: [
-          { id: 'p1', metodo: 'mercadopago', estado: 'aprobado', cobradoPorNombre: null, referenciaExterna: 'mp-123', fechaCobro: '2026-10-18T21:50:00.000Z' },
+          { id: 'p1', metodo: 'mercadopago', estado: 'aprobado', cobradoPorNombre: 'Ana', referenciaExterna: 'mp-123', fechaCobro: '2026-10-18T21:50:00.000Z' },
         ],
       })
     })
@@ -439,12 +439,22 @@ describe('SessionsService: cierre y consultas del staff', () => {
       expect(sesion).toMatchObject({ cobradoPorNombre: 'Gabi' })
     })
 
-    it('un pago sin fecha de cobro usa el cierre de la sesión, y el nombre guardado gana al del mozo', async () => {
-      prisma.sesionMesa.findMany.mockResolvedValue([sesionPagada([pago('p1', { cobradoPorNombre: 'Caja 1', mozo: { nombre: 'Ana' } })])])
+    // B-47: el texto guardado lo escribía quien cobraba, así que no puede ganarle a la cuenta
+    it('un pago sin fecha de cobro usa el cierre de la sesión, y el mozo gana al nombre escrito a mano', async () => {
+      prisma.sesionMesa.findMany.mockResolvedValue([sesionPagada([pago('p1', { cobradoPorNombre: 'Otra Persona', mozo: { nombre: 'Ana' } })])])
 
       const [sesion] = await service.getSessionesPagadas('rest-1', undefined)
 
-      expect(sesion).toMatchObject({ metodoPago: 'efectivo', cobradoPorNombre: 'Caja 1', referenciaExterna: null, fechaCobro: '2026-10-18T22:00:00.000Z' })
+      expect(sesion).toMatchObject({ metodoPago: 'efectivo', cobradoPorNombre: 'Ana', referenciaExterna: null, fechaCobro: '2026-10-18T22:00:00.000Z' })
+      expect(sesion.pagos[0].cobradoPorNombre).toBe('Ana')
+    })
+
+    it('un cobro viejo sin mozo ni cuenta conserva el nombre guardado', async () => {
+      prisma.sesionMesa.findMany.mockResolvedValue([sesionPagada([pago('p1', { cobradoPorNombre: 'Caja 1' })])])
+
+      const [sesion] = await service.getSessionesPagadas('rest-1', undefined)
+
+      expect(sesion).toMatchObject({ cobradoPorNombre: 'Caja 1' })
     })
 
     it('con varios pagos aprobados es "mixto", ordenados por cobro y con la fecha del más reciente', async () => {

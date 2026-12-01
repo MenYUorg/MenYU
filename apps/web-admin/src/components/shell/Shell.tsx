@@ -104,6 +104,8 @@ interface ShellProps {
   contexto: ReactNode
   email?: string
   onCerrarSesion: () => void
+  /** Todavía no se puede dibujar la pantalla: en su lugar va "Cargando…", con el menú y la barra puestos. */
+  cargando?: boolean
 }
 
 /**
@@ -111,7 +113,7 @@ interface ShellProps {
  * Lo comparten el panel de OWNER y GERENTE (`AdminLayout`) y la consola de ROOT (`RootLayout`): cada uno decide qué menú,
  * qué título y qué bloque de contexto muestra; acá no hay nada que dependa del rol.
  */
-export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarSesion }: ShellProps) {
+export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarSesion, cargando = false }: ShellProps) {
   const location = useLocation()
 
   const isDesktop = useMediaQuery('(min-width: 768px)')
@@ -475,7 +477,13 @@ export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarS
         </header>
 
         <main className="flex-1 overflow-y-auto">
-          <Outlet />
+          {cargando ? (
+            <p role="status" style={{ padding: 24, textAlign: 'center', color: '#6b7280', fontFamily: 'Inter, sans-serif', fontSize: 14 }}>
+              Cargando…
+            </p>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
     </div>

@@ -244,3 +244,84 @@ describe('SessionsService.open: límite de intentos fallidos', () => {
     })
   })
 })
+
+// B-42: contando solo por restaurante (o por mesa), diez intentos de cualquiera dejaban afuera a todos.
+describe('SessionsService.open: los intentos se cuentan por IP, con un tope general (B-42)', () => {
+  let service: SessionsService
+
+  beforeEach(async () => {
+    jest.clearAllMocks()
+    const module = await Test.createTestingModule({
+      providers: [
+        SessionsService,
+        { provide: PrismaService, useValue: mockPrisma },
+        { provide: JwtService, useValue: { sign: jest.fn().mockReturnValue('jwt'), verify: jest.fn() } },
+        { provide: MenyuGateway, useValue: { emitSesionAbierta: jest.fn() } },
+        { provide: DivisionService, useValue: {} },
+        { provide: AccesoService, useValue: {} },
+        { provide: CuentaDeClienteService, useValue: {} },
+      ],
+    }).compile()
+    service = module.get(SessionsService)
+    configurarBase()
+    jest.useFakeTimers({
+      now: new Date('2026-10-18T20:00:00.000Z'),
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask'],
+    })
+  })
+
+  afterEach(() => jest.useRealTimers())
+
+  const desde = (ip: string, body: object) => estadoHttp(service.open(body, undefined, ip))
+  async function fallar(veces: number, ip: string, body: object = PIN_INCORRECTO) {
+    for (let i = 0; i < veces; i++) await desde(ip, body)
+  }
+
+  it('los diez fallos de una IP la bloquean a ella; con el PIN correcto desde otra se sigue entrando', async () => {
+    await fallar(10, '10.0.0.1')
+
+    expect(await desde('10.0.0.1', PIN_CORRECTO)).toBe(429)
+    expect(await desde('10.0.0.2', PIN_CORRECTO)).toBeNull()
+  })
+
+  it('probando desde muchas IP, a los 40 fallos el restaurante queda bloqueado para todas', async () => {
+    for (const ip of ['10.0.0.1', '10.0.0.2', '10.0.0.3']) await fallar(10, ip)
+    expect(await desde('10.0.0.9', PIN_CORRECTO)).toBeNull()
+
+    await fallar(10, '10.0.0.4')
+
+    expect(await desde('10.0.0.9', PIN_CORRECTO)).toBe(429)
+  })
+
+  it('el código de sesión: cinco fallos bloquean a esa IP, no a las otras de la mesa', async () => {
+    await fallar(5, '10.0.0.1', { tableCode: 'qr-A', codigoSesion: '999' })
+
+    expect(await desde('10.0.0.1', { tableCode: 'qr-A', codigoSesion: '111' })).toBe(429)
+    expect(await desde('10.0.0.2', { tableCode: 'qr-A', codigoSesion: '111' })).toBeNull()
+  })
+
+  it('el código de sesión: a los 15 fallos desde varias IP la mesa queda bloqueada', async () => {
+    for (const ip of ['10.0.0.1', '10.0.0.2', '10.0.0.3']) await fallar(5, ip, { tableCode: 'qr-A', codigoSesion: '999' })
+
+    expect(await desde('10.0.0.9', { tableCode: 'qr-A', codigoSesion: '111' })).toBe(429)
+  })
+
+  // B-46: cada apertura suma un participante a la mesa; sin límite, un bucle los multiplicaba
+  it('más de 60 aperturas en un minuto desde una IP responden 429, sin crear nada; otra IP sigue', async () => {
+    for (let i = 0; i < 60; i++) expect(await desde('10.0.0.1', PIN_CORRECTO)).toBeNull()
+    mockPrisma.cliente.create.mockClear()
+
+    await expect(service.open(PIN_CORRECTO, undefined, '10.0.0.1')).rejects.toThrow(
+      'Demasiados ingresos seguidos desde esta conexión. Probá de nuevo en 1 minuto.',
+    )
+    expect(mockPrisma.cliente.create).not.toHaveBeenCalled()
+    expect(await desde('10.0.0.2', PIN_CORRECTO)).toBeNull()
+  })
+
+  it('pasado el minuto, esa IP vuelve a entrar', async () => {
+    await fallar(60, '10.0.0.1', PIN_CORRECTO)
+    jest.setSystemTime(Date.now() + MINUTO)
+
+    expect(await desde('10.0.0.1', PIN_CORRECTO)).toBeNull()
+  })
+})

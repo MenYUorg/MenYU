@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common'
 import { accesoDeTest, CUENTAS, MUNDO } from '../test/acceso-de-test'
 import { PrismaMock, comoPrisma, crearPrismaMock } from '../test/prisma-mock'
 import { ClasificacionesService } from './clasificaciones.service'
@@ -15,6 +15,8 @@ describe('ClasificacionesService', () => {
   beforeEach(() => {
     prisma = crearPrismaMock()
     service = new ClasificacionesService(comoPrisma(prisma), accesoDeTest())
+    // Qué restaurantes usan la clasificación: por defecto, ninguno
+    prisma.restaurante.findMany.mockResolvedValue([])
   })
 
   describe('findAll', () => {
@@ -29,6 +31,17 @@ describe('ClasificacionesService', () => {
       // Assert
       expect(clasificaciones).toEqual([VEGANO])
       expect(prisma.clasificacionDieta.findMany).toHaveBeenCalledWith({ orderBy: { nombre: 'asc' } })
+    })
+
+    // B-54: la ruta es pública y sin el parámetro respondía 500
+    it.each([
+      ['sin restaurante', undefined],
+      ['con el parámetro vacío', ''],
+      ['con el parámetro repetido', ['a', 'b']],
+    ])('%s responde 400 sin consultar la base', async (_caso, valor) => {
+      await expect(service.findAll(valor as unknown as string)).rejects.toThrow(new BadRequestException('Falta el restaurante (restauranteId)'))
+
+      expect(prisma.restaurante.findUnique).not.toHaveBeenCalled()
     })
 
     it('con un restaurante que no existe responde 404', async () => {
@@ -138,6 +151,43 @@ describe('ClasificacionesService', () => {
 
       // Act + Assert
       await expect(service.create('Vegano', GERENTE)).resolves.toEqual(VEGANO)
+    })
+  })
+
+  // B-45: el catálogo es de todos, así que renombrar o borrar cambia la carta de quien la use
+  describe('renombrar o borrar una clasificación que usan restaurantes', () => {
+    beforeEach(() => {
+      prisma.clasificacionDieta.findUnique.mockResolvedValue(VEGANO)
+      prisma.clasificacionDieta.findFirst.mockResolvedValue(null)
+      prisma.clasificacionDieta.update.mockResolvedValue(VEGANO)
+      prisma.itemClasificacion.count.mockResolvedValue(0)
+    })
+    const laUsan = (...ids: string[]) => prisma.restaurante.findMany.mockResolvedValue(ids.map((id) => ({ id })))
+
+    it.each([
+      ['el GERENTE, si la usa otra marca', GERENTE, [MUNDO.REST_1, MUNDO.REST_B]],
+      ['el GERENTE, si la usa otra sucursal que no es suya', GERENTE, [MUNDO.REST_2]],
+      ['el OWNER, si la usa otra marca', OWNER, [MUNDO.REST_B]],
+    ])('%s recibe 403 y no cambia', async (_caso, cuenta, restaurantes) => {
+      laUsan(...restaurantes)
+      const mensaje = 'Otros locales usan esta clasificación: no se puede cambiar ni borrar'
+
+      await expect(service.update('clas-1', 'Otra', cuenta)).rejects.toThrow(new ForbiddenException(mensaje))
+      await expect(service.remove('clas-1', cuenta)).rejects.toThrow(new ForbiddenException(mensaje))
+
+      expect(prisma.clasificacionDieta.update).not.toHaveBeenCalled()
+      expect(prisma.clasificacionDieta.delete).not.toHaveBeenCalled()
+    })
+
+    it('si solo la usan sus propios locales, la renombra: el OWNER cubre las sucursales de su marca', async () => {
+      laUsan(MUNDO.REST_1, MUNDO.REST_2)
+
+      await expect(service.update('clas-1', 'Otra', OWNER)).resolves.toEqual(VEGANO)
+
+      expect(prisma.restaurante.findMany).toHaveBeenCalledWith({
+        where: { items: { some: { clasificaciones: { some: { clasificacionId: 'clas-1' } } } } },
+        select: { id: true },
+      })
     })
   })
 

@@ -9,6 +9,8 @@ import { Enlace } from '../components/Enlace'
 import { Marco } from '../components/Marco'
 import { conRedirect } from '../flujo/rutas'
 import { mensajeDeError } from '../lib/mensajes'
+import { redirectValido } from '../lib/redirect'
+import { recordarVuelta } from '../lib/vuelta'
 
 /**
  * `/olvide-contrasena`: manda el mail de recuperación. El link (plantilla "Reset password") lleva a
@@ -36,6 +38,7 @@ export function OlvideContrasenaPage() {
         setError(mensajeDeError(errorDeEnvio))
         return
       }
+      recordarVuelta(destinatario, redirectValido(new URLSearchParams(search).get('redirect')))
       setEnviadoA(destinatario)
     } catch (e) {
       setError(mensajeDeError(e))

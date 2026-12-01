@@ -150,6 +150,14 @@ describe('endpoints de ítems', () => {
     })
   })
 
+  // B-52: la imagen de un plato solo se pone subiéndola: una dirección de afuera la cargaría cada comensal
+  it('PATCH /items/:id descarta "imagenUrl"', async () => {
+    const res = await api.pedir('patch', '/items/item-1', { cuenta: CUENTAS.OWNER_A, body: { nombre: 'Pan', imagenUrl: 'http://afuera.test/x.png' } })
+
+    expect(res.status).toBe(200)
+    expect(items.update).toHaveBeenCalledWith('item-1', { nombre: 'Pan' }, CUENTAS.OWNER_A)
+  })
+
   describe('PATCH /items/:id: los datos para el asistente', () => {
     it('llegan al service tal cual (con null para borrar) y los textos sin espacios de más', async () => {
       const body = {

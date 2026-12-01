@@ -27,8 +27,8 @@ class AddClasificacionItemDto {
   clasificacionId!: string
 }
 
-// El listado es público. El catálogo lo editan el OWNER y el GERENTE de cualquier restaurante (es global); las
-// clasificaciones de un ítem, los de su restaurante. El rol lo pide el service.
+// El listado es público. El catálogo es global: lo amplían el OWNER y el GERENTE de cualquier restaurante, y cambian o borran
+// solo lo que ningún local ajeno usa; las clasificaciones de un ítem, los de su restaurante. El permiso lo pide el service.
 @ApiTags('clasificaciones')
 @Controller('clasificaciones')
 export class ClasificacionesController {

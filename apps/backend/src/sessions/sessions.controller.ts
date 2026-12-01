@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common'
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Ip, Param, Patch, Post, Query } from '@nestjs/common'
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger'
 import { Personal } from '../auth/decorators/personal.decorator'
 import { RequiereRolEn } from '../auth/decorators/requiere-rol.decorator'
@@ -37,11 +37,13 @@ export class SessionsController {
   @ApiResponse({ status: 403, description: 'Mesa en modo seguro — se requiere código de sesión' })
   @ApiResponse({ status: 404, description: 'Mesa no encontrada' })
   @ApiResponse({ status: 409, description: 'El QR es de una mesa de otro restaurante que el indicado en restauranteId' })
+  @ApiResponse({ status: 429, description: 'Demasiados intentos o ingresos seguidos' })
   open(
     @Body() dto: OpenSessionDto,
     @Headers('authorization') authHeader: string | undefined,
+    @Ip() ip: string,
   ): Promise<OpenSessionResult> {
-    return this.sessions.open(dto, authHeader)
+    return this.sessions.open(dto, authHeader, ip)
   }
 
   @Post('mesa/:mesaId/cerrar')
