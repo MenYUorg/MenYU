@@ -137,6 +137,24 @@ describe('PagosMozo', () => {
     expect(activasApi).toHaveBeenCalledTimes(2)
   })
 
+  // En CI el timer del aviso (2,5 s) saltaba después de cerrada la prueba, con el entorno ya desarmado: "window is not defined".
+  it('al salir no deja pendiente el timer que borra el aviso "Pago registrado"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    activasApi.mockResolvedValue([sesion('ses-1', '4')])
+    const { unmount } = abrir()
+    await screen.findByText('Mesa 4')
+    fireEvent.click(within(tarjeta('4')).getByRole('button', { name: 'Registrar pago' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Efectivo' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Confirmar pago/ }))
+    })
+    expect(screen.getByText('Pago registrado · Mesa 4')).toBeInTheDocument()
+
+    unmount()
+
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('se puede cerrar el modal sin cobrar', async () => {
     await abrirCon([sesion('ses-1', '4')])
 
