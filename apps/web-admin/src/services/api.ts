@@ -72,10 +72,9 @@ async function pedir(path: string, opciones: RequestInit): Promise<Response> {
 
 async function leerError(res: Response): Promise<never> {
   const err = (await res.json().catch(() => ({}))) as Record<string, unknown>
-  throw new ApiError(
-    res.status,
-    typeof err['message'] === 'string' ? err['message'] : `Error ${res.status}`,
-  )
+  // Un texto, o la lista de las validaciones del backend (antes se mostraba "Error 400", B-72)
+  const mensaje = Array.isArray(err['message']) ? err['message'].filter(Boolean).join('. ') : err['message']
+  throw new ApiError(res.status, typeof mensaje === 'string' && mensaje ? mensaje : `Error ${res.status}`)
 }
 
 /** Para las pantallas que arman su propio pedido (PagosPage). Mismo token, mismo 401 y el mismo `ApiError`. */
@@ -118,7 +117,8 @@ export interface CreateItemInput {
 export interface UpdateItemInput extends Partial<DatosDelPlatoParaElAsistente> {
   nombre?: string
   precioBase?: number
-  descripcion?: string
+  /** null la borra; si no viene, no cambia. */
+  descripcion?: string | null
   categoriaId?: string | null
   /** null saca la comanda del plato; si no viene, no cambia. */
   comandaId?: string | null

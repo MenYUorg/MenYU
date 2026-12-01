@@ -106,6 +106,8 @@ interface ShellProps {
   onCerrarSesion: () => void
   /** Todavía no se puede dibujar la pantalla: en su lugar va "Cargando…", con el menú y la barra puestos. */
   cargando?: boolean
+  /** Al cambiar, la pantalla se monta de nuevo: así no quedan datos (ni respuestas atrasadas) de lo anterior. */
+  claveDeContenido?: string
 }
 
 /**
@@ -113,7 +115,7 @@ interface ShellProps {
  * Lo comparten el panel de OWNER y GERENTE (`AdminLayout`) y la consola de ROOT (`RootLayout`): cada uno decide qué menú,
  * qué título y qué bloque de contexto muestra; acá no hay nada que dependa del rol.
  */
-export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarSesion, cargando = false }: ShellProps) {
+export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarSesion, cargando = false, claveDeContenido }: ShellProps) {
   const location = useLocation()
 
   const isDesktop = useMediaQuery('(min-width: 768px)')
@@ -482,7 +484,7 @@ export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarS
               Cargando…
             </p>
           ) : (
-            <Outlet />
+            <Outlet key={claveDeContenido} />
           )}
         </main>
       </div>

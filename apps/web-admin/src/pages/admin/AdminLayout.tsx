@@ -259,6 +259,8 @@ export function AdminLayout() {
       onCerrarSesion={() => { void logout() }}
       // Las pantallas piden sus datos al montarse: esperan a saber de qué restaurante (B-58)
       cargando={!cargado}
+      // Cada restaurante, su pantalla: lo cargado del anterior no se muestra en el nuevo (B-71)
+      claveDeContenido={selectedRestauranteId ?? undefined}
     />
   )
 }

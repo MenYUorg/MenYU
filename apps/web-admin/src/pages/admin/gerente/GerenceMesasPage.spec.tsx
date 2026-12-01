@@ -401,3 +401,27 @@ describe('GerenceMesasPage', () => {
     })
   })
 })
+
+// B-70 de docs/calidad/revision-bugs: si el servidor rechazaba, la ventana quedaba abierta sin decir nada
+describe('GerenceMesasPage: cuando una acción falla', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    restauranteActual = 'rest-1'
+    socket.handlers.clear()
+    sesionesApi.mesaActiva.mockResolvedValue(sesion('ses-2'))
+  })
+
+  it('cerrar la sesión: avisa, cierra la ventana y vuelve a pedir las mesas', async () => {
+    sesionesApi.cerrarMesa.mockRejectedValue(new Error('No hay sesión activa en esta mesa'))
+    await abrirConMesas([OCUPADA], '/admin/mesas?mesaId=m2')
+    await screen.findByText('Milanesa', { exact: false })
+    const lecturas = mesasApi.list.mock.calls.length
+
+    fireEvent.click(screen.getByRole('button', { name: /Cerrar sesión/ }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Sí, cerrar/ })) })
+
+    expect(screen.queryByText('¿Cerrar sesión de mesa 2?')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo cerrar la sesión: No hay sesión activa en esta mesa')
+    expect(mesasApi.list.mock.calls.length).toBeGreaterThan(lecturas)
+  })
+})

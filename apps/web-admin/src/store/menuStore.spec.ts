@@ -4,7 +4,13 @@ import { useMenuStore } from './menuStore'
 
 vi.mock('../services/api', () => ({
   api: {
-    items: { setDescuento: vi.fn(), quitarDescuento: vi.fn() },
+    items: {
+      list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), setDescuento: vi.fn(),
+      quitarDescuento: vi.fn(), uploadImage: vi.fn(), deleteImage: vi.fn(),
+    },
+    categorias: { list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    ingredientes: { list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    clasificaciones: { list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     comandas: { listar: vi.fn() },
   },
 }))
@@ -279,5 +285,106 @@ describe('menuStore — comandas', () => {
     await pedido
 
     expect(useMenuStore.getState().comandas).toEqual([{ ...BARRA, restauranteId: 'rest-2' }])
+  })
+})
+
+// B-71 de docs/calidad/revision-bugs: al cambiar de restaurante, una respuesta atrasada pisaba la lista del nuevo
+describe('menuStore — cambiar de restaurante', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    useMenuStore.setState({ items: [], categorias: [], loading: false, error: null })
+  })
+
+  function diferida<T>() {
+    let resolver!: (valor: T) => void
+    let rechazar!: (e: Error) => void
+    const promesa = new Promise<T>((ok, mal) => { resolver = ok; rechazar = mal })
+    return { promesa, resolver, rechazar }
+  }
+
+  it('la respuesta atrasada del restaurante anterior no pisa la del nuevo, ni su error', async () => {
+    const vieja = diferida<ItemMenu[]>()
+    vi.mocked(api.items.list).mockReturnValueOnce(vieja.promesa).mockResolvedValueOnce([B])
+
+    const primera = useMenuStore.getState().fetchItems('rest-a')
+    await useMenuStore.getState().fetchItems('rest-b')
+    vieja.resolver([A])
+    await primera
+
+    expect(useMenuStore.getState().items).toEqual([B])
+
+    const caida = diferida<ItemMenu[]>()
+    vi.mocked(api.items.list).mockReturnValueOnce(caida.promesa).mockResolvedValueOnce([B])
+    const tercera = useMenuStore.getState().fetchItems('rest-a')
+    await useMenuStore.getState().fetchItems('rest-b')
+    caida.rechazar(new Error('se cortó'))
+    await tercera
+
+    expect(useMenuStore.getState().error).toBeNull()
+  })
+
+  it('al pedir las de otro restaurante vacía las del anterior; las del mismo se quedan mientras llegan', async () => {
+    vi.mocked(api.items.list).mockResolvedValueOnce([A])
+    await useMenuStore.getState().fetchItems('rest-c')
+
+    vi.mocked(api.items.list).mockReturnValueOnce(new Promise(() => {}))
+    void useMenuStore.getState().fetchItems('rest-c')
+    expect(useMenuStore.getState().items).toEqual([A])
+
+    vi.mocked(api.items.list).mockReturnValueOnce(new Promise(() => {}))
+    void useMenuStore.getState().fetchItems('rest-d')
+    expect(useMenuStore.getState().items).toEqual([])
+  })
+})
+
+describe('menuStore — "Cargando…"', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    useMenuStore.setState({ items: [A, B], categorias: [], loading: false, error: null })
+  })
+
+  it('sigue hasta que termina la última carga', async () => {
+    // Las cargas que quedaron sin resolver en los casos anteriores no cuentan acá
+    const { useMenuStore: nueva } = await (async () => { vi.resetModules(); return import('./menuStore') })()
+    const { api: apiNueva } = await import('../services/api')
+    let terminarCategorias!: (c: never[]) => void
+    vi.mocked(apiNueva.items.list).mockResolvedValue([])
+    vi.mocked(apiNueva.categorias.list).mockReturnValue(new Promise((r) => { terminarCategorias = r }))
+
+    const categorias = nueva.getState().fetchCategorias('rest-1')
+    await nueva.getState().fetchItems('rest-1')
+    expect(nueva.getState().loading).toBe(true)
+    terminarCategorias([])
+    await categorias
+
+    expect(nueva.getState().loading).toBe(false)
+  })
+
+  // B-73: cada cambio reemplazaba la carta por "Cargando…" y volvía arriba
+  it.each([
+    ['cambiar un plato', () => api.items.update, () => useMenuStore.getState().updateItem('a', { disponible: false })],
+    ['borrar un plato', () => api.items.delete, () => useMenuStore.getState().deleteItem('a')],
+    ['crear un plato', () => api.items.create, () => useMenuStore.getState().createItem({ restauranteId: 'rest-1', nombre: 'x', precioBase: 1 })],
+    ['reordenar categorías', () => api.categorias.update, () => useMenuStore.getState().updateCategoria('c', { orden: 1 })],
+    ['crear un ingrediente', () => api.ingredientes.create, () => useMenuStore.getState().createIngrediente({ nombre: 'x', restauranteId: 'rest-1' })],
+  ])('%s no la muestra', async (_caso, llamada, accion) => {
+    let terminar!: (valor: never) => void
+    vi.mocked(llamada() as () => Promise<never>).mockReturnValue(new Promise((r) => { terminar = r }))
+
+    const pedido = accion()
+
+    expect(useMenuStore.getState().loading).toBe(false)
+    terminar(item('a') as never)
+    await pedido
+  })
+
+  it('refrescarItem reemplaza ese plato por el del servidor; si no lo puede traer, queda como estaba', async () => {
+    vi.mocked(api.items.get).mockResolvedValueOnce(A_CON_DESCUENTO).mockRejectedValueOnce(new Error('caído'))
+
+    await useMenuStore.getState().refrescarItem('a')
+    await useMenuStore.getState().refrescarItem('b')
+
+    expect(useMenuStore.getState().items).toEqual([A_CON_DESCUENTO, B])
+    expect(useMenuStore.getState().error).toBeNull()
   })
 })

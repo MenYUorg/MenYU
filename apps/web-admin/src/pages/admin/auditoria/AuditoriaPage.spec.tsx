@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { api, type EdicionAuditoria } from '../../../services/api'
 import { AuditoriaPage } from './AuditoriaPage'
 
@@ -150,5 +150,19 @@ describe('AuditoriaPage', () => {
     expect(await screen.findByText('Error al cargar ediciones')).toBeInTheDocument()
     expect(error).toHaveBeenCalledWith('[AuditoriaPage] error al cargar ediciones:', expect.anything())
     error.mockRestore()
+  })
+})
+
+describe('AuditoriaPage: una respuesta atrasada (B-71)', () => {
+  it('la de un período anterior no pisa la del elegido', async () => {
+    let entregarElViejo!: (r: EdicionAuditoria[]) => void
+    auditoria.mockReturnValueOnce(new Promise((r) => { entregarElViejo = r })).mockResolvedValue([])
+    render(<AuditoriaPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ayer' }))
+    await vi.waitFor(() => expect(screen.queryByText('Cargando ediciones…')).not.toBeInTheDocument())
+    await act(async () => { entregarElViejo([EDICION_MOZO]) })
+
+    expect(kpi('Total ediciones')).toBe('0')
   })
 })

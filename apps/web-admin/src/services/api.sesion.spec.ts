@@ -24,6 +24,20 @@ const llamadas = () =>
     autorizacion: (opciones as RequestInit).headers as Record<string, string>,
   }))
 
+// B-72 de docs/calidad/revision-bugs: las validaciones del backend mandan una lista y se mostraba "Error 400"
+describe('los mensajes de error de la API', () => {
+  it.each([
+    ['un texto', 'Ya existe una mesa con el número 1', 'Ya existe una mesa con el número 1'],
+    ['una lista de validaciones', ['El email no es válido', 'nombre no puede quedar vacío'], 'El email no es válido. nombre no puede quedar vacío'],
+    ['una lista vacía', [], 'Error 400'],
+    ['nada', undefined, 'Error 400'],
+  ])('con %s', async (_caso, message, esperado) => {
+    fetchFalso.mockResolvedValue(respuesta({ message }, false, 400))
+
+    await expect(api.categorias.create({ nombre: 'x', restauranteId: 'rest-1' })).rejects.toThrow(new ApiError(400, esperado))
+  })
+})
+
 describe('el cliente de la API usa la sesión de Supabase', () => {
   it('manda el access token de la cookie, no de localStorage', async () => {
     sesionDePrueba.token = 'token-de-supabase'

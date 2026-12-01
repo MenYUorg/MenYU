@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useContextStore, useRolActual } from '../../../store/contextStore'
 import { api } from '../../../services/api'
 import type { SesionHistorial } from '../../../services/api'
@@ -61,16 +61,20 @@ export function HistorialSesionesPage() {
 
   const { desde, hasta } = useMemo(() => getPeriodBounds(period), [period])
 
+  // Cada carga lleva un número: si cambia el período antes de que llegue, la anterior se descarta (B-71)
+  const ultimaCarga = useRef(0)
+
   const load = useCallback(async () => {
     if (!selectedRestauranteId) return
+    const carga = ++ultimaCarga.current
     setLoading(true)
     try {
       const data = await api.sessions.historial(selectedRestauranteId, desde, hasta)
-      setSesiones(data)
+      if (carga === ultimaCarga.current) setSesiones(data)
     } catch {
-      setSesiones([])
+      if (carga === ultimaCarga.current) setSesiones([])
     } finally {
-      setLoading(false)
+      if (carga === ultimaCarga.current) setLoading(false)
     }
   }, [selectedRestauranteId, desde, hasta])
 

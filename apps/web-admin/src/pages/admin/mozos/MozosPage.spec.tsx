@@ -458,6 +458,20 @@ describe('MozosPage (Personal)', () => {
         expect(mozosApi.assignMesa).toHaveBeenCalledWith('mozo-ana', 'mesa-2')
       })
 
+      // B-82 de docs/calidad/revision-bugs: el rechazo quedaba solo en la consola
+      it('si asignar o quitar una mesa falla, se ve el motivo', async () => {
+        mozosApi.assignMesa.mockRejectedValue(new Error('El mozo ya tiene asignada esa mesa'))
+        mozosApi.unassignMesa.mockRejectedValue(new Error('Asignación no encontrada'))
+        await abrirAna()
+
+        fireEvent.click(screen.getByText('Sin mozo asignado'))
+        expect(await screen.findByRole('alert')).toHaveTextContent('El mozo ya tiene asignada esa mesa')
+
+        fireEvent.click(boton('× quitar'))
+        fireEvent.click(boton('Sí, quitar'))
+        await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Asignación no encontrada'))
+      })
+
       it('quitar una mesa pide confirmación; al confirmar la quita', async () => {
         mozosApi.unassignMesa.mockResolvedValue(undefined as never)
         await abrirAna()

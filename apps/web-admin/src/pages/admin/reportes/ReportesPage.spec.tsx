@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { api } from '../../../services/api'
 import { ReportesPage } from './ReportesPage'
 
@@ -159,5 +159,20 @@ describe('ReportesPage', () => {
     expect(kpi('PEDIDOS')).toBe('0')
     expect(screen.getByText('Sin datos para el período')).toBeInTheDocument()
     expect(barras().every((b) => b.style.height === '4px')).toBe(true)
+  })
+})
+
+describe('ReportesPage: una respuesta atrasada (B-71)', () => {
+  it('la de un período anterior no pisa la del elegido', async () => {
+    let entregarElViejo!: (r: never) => void
+    reportes.ventasHoy.mockReturnValueOnce(new Promise((r) => { entregarElViejo = r }))
+    render(<ReportesPage />)
+    reportes.ventasHoy.mockResolvedValue({ ...RESUMEN, cantidadPedidos: 7 } as never)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hoy' }))
+    await vi.waitFor(() => expect(kpi('PEDIDOS')).toBe('7'))
+    await act(async () => { entregarElViejo(RESUMEN as never) })
+
+    expect(kpi('PEDIDOS')).toBe('7')
   })
 })

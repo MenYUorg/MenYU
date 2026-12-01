@@ -31,6 +31,8 @@ const tienda = {
   uploadItemImage: vi.fn(),
   deleteItemImage: vi.fn(),
   createIngrediente: vi.fn(),
+  refrescarItem: vi.fn(),
+  avisarError: vi.fn(),
 }
 vi.mock('../../../store/menuStore', () => ({ useMenuStore: () => tienda }))
 
@@ -94,6 +96,11 @@ const dieta = (texto: string) =>
 const precio = () => screen.getByPlaceholderText('0.00') as HTMLInputElement
 const escribir = (el: HTMLElement, valor: string) => fireEvent.change(el, { target: { value: valor } })
 const filaIngrediente = (texto: string) => screen.getByText(texto).parentElement as HTMLElement
+const precioExtra = (ingrediente: string) => screen.getByLabelText(`Precio extra de ${ingrediente}`) as HTMLInputElement
+const maximo = (ingrediente: string) => screen.getByLabelText(`Máximo de ${ingrediente}`) as HTMLInputElement
+const salirDe = (campo: HTMLElement) => act(async () => { fireEvent.blur(campo) })
+/** Un rechazo de la API como los que tira el cliente: con su status. */
+const rechazo = (status: number, mensaje: string) => Object.assign(new Error(mensaje), { status })
 const guardar = (texto: 'Crear plato' | 'Guardar cambios' | 'Guardar datos del asistente') => act(async () => { fireEvent.click(screen.getByRole('button', { name: texto })) })
 
 beforeEach(() => {
@@ -211,9 +218,8 @@ describe('ItemFormModal', () => {
       await act(async () => { fireEvent.click(screen.getByText('Huevo frito')) })
       const huevo = filaIngrediente('Huevo frito')
       fireEvent.click(within(huevo).getByRole('button', { name: 'Agregable' }))
-      const [extra, maximo] = within(filaIngrediente('Huevo frito')).getAllByRole('spinbutton')
-      escribir(extra, '350')
-      escribir(maximo, '3')
+      escribir(precioExtra('Huevo frito'), '350')
+      escribir(maximo('Huevo frito'), '3')
 
       await guardar('Crear plato')
 
@@ -341,7 +347,7 @@ describe('ItemFormModal', () => {
       expect(screen.getByText('Queso rallado')).toBeInTheDocument()
       expect(screen.getByText('Huevo frito')).toBeInTheDocument()
       expect(screen.getByText('—')).toBeInTheDocument()
-      expect(within(filaIngrediente('Huevo frito')).getAllByRole('spinbutton').map((i) => (i as HTMLInputElement).value)).toEqual(['300', '2'])
+      expect([precioExtra('Huevo frito').value, maximo('Huevo frito').value]).toEqual(['300', '2'])
     })
 
     it('guarda los cambios del formulario', async () => {
@@ -353,7 +359,7 @@ describe('ItemFormModal', () => {
       await guardar('Guardar cambios')
 
       expect(tienda.updateItem).toHaveBeenCalledWith('item-1', {
-        nombre: 'Milanesa napo', descripcion: undefined, categoriaId: 'cat-2', precioBase: 5500, ...SIN_DATOS_ASISTENTE,
+        nombre: 'Milanesa napo', descripcion: null, categoriaId: 'cat-2', precioBase: 5500, ...SIN_DATOS_ASISTENTE,
       })
       expect(onClose).toHaveBeenCalled()
     })
@@ -381,11 +387,12 @@ describe('ItemFormModal', () => {
       await act(async () => { fireEvent.click(within(filaIngrediente('Huevo frito')).getByRole('button', { name: 'Removible' })) })
       expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-huevo', { esOriginal: true, esRemovible: true, esAgregable: false, precioExtra: 0 })
 
-      const [extra, maximo] = within(filaIngrediente('Queso rallado')).getAllByRole('spinbutton')
-      await act(async () => { escribir(extra, 'abc') })
-      expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-queso', { precioExtra: 0 })
-      await act(async () => { escribir(maximo, '') })
-      expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-queso', { cantidadMax: 1 })
+      escribir(precioExtra('Queso rallado'), '250')
+      await salirDe(precioExtra('Queso rallado'))
+      expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-queso', { precioExtra: 250 })
+      escribir(maximo('Queso rallado'), '4')
+      await salirDe(maximo('Queso rallado'))
+      expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-queso', { cantidadMax: 4 })
 
       await act(async () => { fireEvent.click(filaIngrediente('Huevo frito').querySelector('.lucide-trash-2')!.closest('button')!) })
       expect(itemsApi.removeIngrediente).toHaveBeenCalledWith('item-1', 'ii-huevo')
@@ -853,5 +860,277 @@ describe('ItemFormModal — comanda', () => {
       expect(screen.queryByText('No hay comandas. Creá una desde Comandas.')).not.toBeInTheDocument()
       expect(opciones()).toEqual(['Sin comanda', 'Barra (inactiva)'])
     })
+  })
+})
+
+// ── Tanda 4 de docs/calidad/revision-bugs ──
+
+describe('el precio en formato argentino (B-61)', () => {
+  it.each([
+    ['12.000', 12000, '$12.000'],
+    ['1.500', 1500, '$1.500'],
+    ['1500', 1500, '$1.500'],
+    ['1.500,50', 1500.5, '$1.500,50'],
+    ['4200.5', 4200.5, '$4.200,50'],
+  ])('"%s" muestra cuánto se va a guardar y guarda eso', async (texto, valor, mostrado) => {
+    abrir()
+    escribir(nombre(), 'Pizza')
+    escribir(precio(), texto)
+
+    expect(screen.getByText(/Se va a guardar:/)).toHaveTextContent(`Se va a guardar: ${mostrado}`)
+    await guardar('Crear plato')
+
+    expect(tienda.createItem).toHaveBeenCalledWith(expect.objectContaining({ precioBase: valor }))
+  })
+
+  it('un texto ambiguo se explica y no se guarda', async () => {
+    abrir()
+    escribir(nombre(), 'Pizza')
+    escribir(precio(), '1,500')
+
+    expect(screen.getByText('Escribilo como 1500, 1.500 o 1.500,50.')).toBeInTheDocument()
+    expect(screen.queryByText(/Se va a guardar:/)).not.toBeInTheDocument()
+    await guardar('Crear plato')
+
+    expect(screen.getByText('Ingresá un precio válido')).toBeInTheDocument()
+    expect(tienda.createItem).not.toHaveBeenCalled()
+  })
+
+  it('el precio extra se lee igual y queda escrito como se guardó', async () => {
+    abrir(MILANESA)
+
+    escribir(precioExtra('Huevo frito'), '12.000')
+    await salirDe(precioExtra('Huevo frito'))
+
+    expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-huevo', { precioExtra: 12000 })
+    expect(precioExtra('Huevo frito').value).toBe('12.000')
+  })
+
+  // En un navegador, tocar "Guardar" primero saca el foco del campo: el aviso no puede perderse ahí
+  it('un precio extra que no se entiende queda escrito, se avisa y no deja guardar', async () => {
+    abrir(MILANESA)
+
+    escribir(precioExtra('Huevo frito'), '1,500')
+    await salirDe(precioExtra('Huevo frito'))
+    await guardar('Guardar cambios')
+
+    expect(itemsApi.updateIngrediente).not.toHaveBeenCalled()
+    expect(precioExtra('Huevo frito').value).toBe('1,500')
+    expect(screen.getByText(/El precio extra no es válido/)).toBeInTheDocument()
+    expect(tienda.updateItem).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('en el alta, tampoco deja crear después de salir del campo', async () => {
+    abrir()
+    escribir(nombre(), 'Pizza')
+    escribir(precio(), '100')
+    fireEvent.click(screen.getByRole('button', { name: '+ Agregar ingrediente' }))
+    await act(async () => { fireEvent.click(screen.getByText('Huevo frito')) })
+    fireEvent.click(within(filaIngrediente('Huevo frito')).getByRole('button', { name: 'Agregable' }))
+    escribir(precioExtra('Huevo frito'), '1,500')
+    await salirDe(precioExtra('Huevo frito'))
+
+    await guardar('Crear plato')
+
+    expect(screen.getByText(/El precio extra no es válido/)).toBeInTheDocument()
+    expect(tienda.createItem).not.toHaveBeenCalled()
+  })
+
+  it('al pasar el ingrediente a "Removible" se descarta lo mal escrito y se puede guardar', async () => {
+    abrir(MILANESA)
+    escribir(precioExtra('Huevo frito'), '1,500')
+    await salirDe(precioExtra('Huevo frito'))
+
+    await act(async () => { fireEvent.click(within(filaIngrediente('Huevo frito')).getByRole('button', { name: 'Removible' })) })
+    await guardar('Guardar cambios')
+
+    expect(tienda.updateItem).toHaveBeenCalled()
+  })
+
+  it('en el alta, un precio extra mal escrito no deja crear', async () => {
+    abrir()
+    escribir(nombre(), 'Pizza')
+    escribir(precio(), '100')
+    fireEvent.click(screen.getByRole('button', { name: '+ Agregar ingrediente' }))
+    await act(async () => { fireEvent.click(screen.getByText('Huevo frito')) })
+    fireEvent.click(within(filaIngrediente('Huevo frito')).getByRole('button', { name: 'Agregable' }))
+    escribir(precioExtra('Huevo frito'), '1,500')
+
+    await guardar('Crear plato')
+
+    expect(screen.getByText(/El precio extra no es válido/)).toBeInTheDocument()
+    expect(tienda.createItem).not.toHaveBeenCalled()
+  })
+})
+
+describe('el precio extra y el máximo se guardan al salir del campo (B-67)', () => {
+  it('escribir no manda nada; al salir se manda una vez, el valor final', async () => {
+    abrir(MILANESA)
+
+    for (const parcial of ['1', '15', '150', '1500']) escribir(precioExtra('Huevo frito'), parcial)
+    expect(itemsApi.updateIngrediente).not.toHaveBeenCalled()
+    await salirDe(precioExtra('Huevo frito'))
+
+    expect(itemsApi.updateIngrediente).toHaveBeenCalledTimes(1)
+    expect(itemsApi.updateIngrediente).toHaveBeenCalledWith('item-1', 'ii-huevo', { precioExtra: 1500 })
+  })
+
+  it('salir sin haber cambiado nada no manda nada', async () => {
+    abrir(MILANESA)
+
+    await salirDe(precioExtra('Huevo frito'))
+    escribir(maximo('Huevo frito'), '2')
+    await salirDe(maximo('Huevo frito'))
+
+    expect(itemsApi.updateIngrediente).not.toHaveBeenCalled()
+  })
+
+  it('un máximo que no es un entero desde 1 queda escrito, se avisa y no deja guardar', async () => {
+    abrir(MILANESA)
+
+    escribir(maximo('Huevo frito'), '0')
+    await salirDe(maximo('Huevo frito'))
+    await guardar('Guardar cambios')
+
+    expect(itemsApi.updateIngrediente).not.toHaveBeenCalled()
+    expect(maximo('Huevo frito').value).toBe('0')
+    expect(screen.getByText(/El máximo tiene que ser un número entero/)).toBeInTheDocument()
+    expect(tienda.updateItem).not.toHaveBeenCalled()
+  })
+
+  /** Un cambio de ingrediente que queda en camino hasta que se lo resuelve o rechaza. */
+  function cambioEnCamino() {
+    let llegar!: () => void
+    let fallar!: (e: Error) => void
+    itemsApi.updateIngrediente.mockReturnValueOnce(new Promise((ok, mal) => { llegar = () => ok({} as never); fallar = mal }))
+    return { llegar: () => act(async () => { llegar() }), fallar: (e: Error) => act(async () => { fallar(e) }) }
+  }
+
+  it('"Guardar cambios" espera lo que se mandó al salir del campo', async () => {
+    const cambio = cambioEnCamino()
+    abrir(MILANESA)
+    escribir(precioExtra('Huevo frito'), '500')
+    await salirDe(precioExtra('Huevo frito'))
+
+    await guardar('Guardar cambios')
+    expect(tienda.updateItem).not.toHaveBeenCalled()
+    await cambio.llegar()
+
+    expect(tienda.updateItem).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('si ese cambio falla, no guarda ni cierra: se ve el motivo', async () => {
+    const cambio = cambioEnCamino()
+    abrir(MILANESA)
+    escribir(precioExtra('Huevo frito'), '500')
+    await salirDe(precioExtra('Huevo frito'))
+
+    await guardar('Guardar cambios')
+    await cambio.fallar(rechazo(400, 'El precio extra es demasiado alto'))
+
+    expect(screen.getByText('No se pudo guardar el cambio en «Huevo frito»: El precio extra es demasiado alto')).toBeInTheDocument()
+    expect(precioExtra('Huevo frito').value).toBe('300')
+    expect(tienda.updateItem).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeEnabled()
+  })
+
+  it('si falla con el formulario ya cerrado, se avisa en la pantalla del menú', async () => {
+    const cambio = cambioEnCamino()
+    const { rerender } = abrir(MILANESA)
+    escribir(precioExtra('Huevo frito'), '500')
+    await salirDe(precioExtra('Huevo frito'))
+
+    rerender(<ItemFormModal open={false} item={null} onClose={onClose} canDelete />)
+    await cambio.fallar(new Error('sin conexión'))
+
+    expect(tienda.avisarError).toHaveBeenCalledWith('No se pudo guardar el cambio en «Huevo frito»: probá de nuevo')
+  })
+})
+
+describe('los ingredientes y las dietas se ven en la lista, y los errores se muestran (B-66)', () => {
+  it('cada cambio en un plato existente actualiza el plato en la lista', async () => {
+    abrir(MILANESA)
+
+    await act(async () => { fireEvent.click(dieta('Sin TACC')) })
+    expect(tienda.refrescarItem).toHaveBeenCalledWith('item-1')
+    tienda.refrescarItem.mockClear()
+
+    await act(async () => { fireEvent.click(filaIngrediente('Huevo frito').querySelector('.lucide-trash-2')!.closest('button')!) })
+    expect(tienda.refrescarItem).toHaveBeenCalledWith('item-1')
+  })
+
+  it('un ingrediente que no se puede quitar queda, con el motivo', async () => {
+    itemsApi.removeIngrediente.mockRejectedValue(rechazo(409, 'El ingrediente aparece en pedidos históricos'))
+    abrir(MILANESA)
+
+    await act(async () => { fireEvent.click(filaIngrediente('Huevo frito').querySelector('.lucide-trash-2')!.closest('button')!) })
+
+    expect(screen.getByText('Huevo frito')).toBeInTheDocument()
+    expect(screen.getByText('No se pudo quitar «Huevo frito»: El ingrediente aparece en pedidos históricos')).toBeInTheDocument()
+  })
+
+  it('si cambiar "Removible" falla, vuelve atrás y se avisa', async () => {
+    itemsApi.updateIngrediente.mockRejectedValue(new Error('sin conexión'))
+    abrir(MILANESA)
+
+    await act(async () => { fireEvent.click(within(filaIngrediente('Huevo frito')).getByRole('button', { name: 'Removible' })) })
+
+    expect(precioExtra('Huevo frito').value).toBe('300')
+    expect(screen.getByText('No se pudo guardar el cambio en «Huevo frito»: probá de nuevo')).toBeInTheDocument()
+  })
+
+  it('en el alta, lo que no se pudo guardar se avisa con su nombre', async () => {
+    itemsApi.addIngrediente.mockRejectedValue(new Error('caído'))
+    clasifApi.addToItem.mockRejectedValue(new Error('caído'))
+    tienda.uploadItemImage.mockRejectedValue(new Error('muy grande'))
+    abrir()
+    escribir(nombre(), 'Pizza')
+    escribir(precio(), '100')
+    await act(async () => { fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'a.png')] } }) })
+    fireEvent.click(dieta('Sin TACC'))
+    fireEvent.click(screen.getByRole('button', { name: '+ Agregar ingrediente' }))
+    await act(async () => { fireEvent.click(screen.getByText('Jamón')) })
+    fireEvent.click(within(filaIngrediente('Jamón')).getByRole('button', { name: 'Removible' }))
+
+    await guardar('Crear plato')
+
+    expect(tienda.avisarError).toHaveBeenCalledWith(
+      'El plato se creó, pero no se pudo guardar: la foto, la dieta «Sin TACC», el ingrediente «Jamón». Abrilo para completarlo.',
+    )
+    expect(tienda.refrescarItem).toHaveBeenCalledWith('nuevo-1')
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('en el alta con todo bien actualiza el plato en la lista y no avisa nada', async () => {
+    abrir()
+    escribir(nombre(), 'Pizza')
+    escribir(precio(), '100')
+    fireEvent.click(dieta('Sin TACC'))
+
+    await guardar('Crear plato')
+
+    expect(tienda.refrescarItem).toHaveBeenCalledWith('nuevo-1')
+    expect(tienda.avisarError).not.toHaveBeenCalled()
+  })
+})
+
+describe('un plato sin categoría (B-80)', () => {
+  it('el selector lo dice, y al guardar sigue sin categoría', async () => {
+    abrir({ ...MILANESA, categoriaId: null } as unknown as ItemMenu)
+
+    expect(categoria()).toHaveValue('')
+    expect(within(categoria()).getByRole('option', { name: 'Sin categoría' })).toBeInTheDocument()
+    await guardar('Guardar cambios')
+
+    expect(tienda.updateItem).toHaveBeenCalledWith('item-1', expect.objectContaining({ categoriaId: null }))
+  })
+
+  it('con categoría no se ofrece "Sin categoría"', () => {
+    abrir(MILANESA)
+
+    expect(within(categoria()).queryByRole('option', { name: 'Sin categoría' })).not.toBeInTheDocument()
   })
 })

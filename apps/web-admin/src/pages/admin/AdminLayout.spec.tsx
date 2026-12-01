@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -7,6 +8,7 @@ import { perfilDeOwner, reiniciarSesionDePrueba, sesionDePrueba } from '../../te
 
 let rolActual: 'OWNER' | 'GERENTE' | null = 'OWNER'
 let contextoCargado = true
+let restauranteElegido = 'rest-1'
 
 vi.mock('@menyu/auth-client', async () => (await import('../../test/authClient')).moduloSimulado())
 
@@ -19,7 +21,7 @@ vi.mock('../../store/contextStore', async (importOriginal) => ({
     marcas: [{ id: 'marca-1', nombre: 'Marca Seed' }],
     selectedMarcaId: 'marca-1',
     restaurantes: [{ id: 'rest-1', nombre: 'Restaurante Seed' }],
-    selectedRestauranteId: 'rest-1',
+    selectedRestauranteId: restauranteElegido,
     setRestaurante: vi.fn(),
     loadContext: cargarContexto,
     cargado: contextoCargado,
@@ -56,6 +58,7 @@ describe('AdminLayout', () => {
     localStorage.clear()
     rolActual = 'OWNER'
     contextoCargado = true
+    restauranteElegido = 'rest-1'
     reiniciarSesionDePrueba()
     sesionDePrueba.perfil = perfilDeOwner()
     cargarContexto.mockReset()
@@ -75,6 +78,33 @@ describe('AdminLayout', () => {
     expect(screen.queryByText('Contenido del menú')).not.toBeInTheDocument()
     expect(screen.getByRole('navigation')).toBeInTheDocument()
     expect(cargarContexto).toHaveBeenCalled()
+  })
+
+  // B-71: lo que cada pantalla tenía cargado del restaurante anterior no puede quedar a la vista del nuevo
+  it('al cambiar de restaurante la pantalla se vuelve a montar', () => {
+    simularPantalla(ESCRITORIO)
+    let montajes = 0
+    function Contada() {
+      useEffect(() => { montajes += 1 }, [])
+      return <div>Contenido contado</div>
+    }
+    const arbol = () => (
+      <MemoryRouter initialEntries={['/admin/menu']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route element={<AdminLayout />}>
+            <Route path="/admin/menu" element={<Contada />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    )
+    const { rerender } = render(arbol())
+    rerender(arbol())
+    expect(montajes).toBe(1)
+
+    restauranteElegido = 'rest-2'
+    rerender(arbol())
+
+    expect(montajes).toBe(2)
   })
 
   describe('en celular', () => {
