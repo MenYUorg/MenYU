@@ -172,7 +172,7 @@ describe('el resultado del cierre', () => {
     { cajaId: 'c-barra', cajaNombre: 'Barra', fondoInicial: 5000, metodos: metodos([6350, 6300]) },
     { cajaId: 'c-terraza', cajaNombre: 'Terraza', fondoInicial: 1000, metodos: metodos([-200, 0]) },
   ]
-  const MESAS = [{ mesaId: 'm1', mesaNumero: '1', iniciadaEn: '2026-11-18T22:00:00.000Z' }]
+  const MESAS = [{ mesaId: 'm1', mesaNumero: '1', iniciadaEn: '2026-11-18T22:00:00.000Z', mercadoPagoPendiente: true }]
 
   const RESPUESTA: CierreDeTurno = {
     turno: {
@@ -195,6 +195,12 @@ describe('el resultado del cierre', () => {
 
   it('desde la respuesta del cierre: el turno, cuándo se cerró, los arqueos y las mesas abiertas', () => {
     expect(resultadoDesdeElCierre(RESPUESTA)).toEqual({ turnoId: 'turno-1', cerradoEn: CERRADO, arqueos: ARQUEOS, mesasAbiertas: MESAS })
+  })
+
+  it('desde un cierre cuyas mesas abiertas no se pudieron leer (avisos null): el resultado las trae en null', () => {
+    const sinSaber = { ...RESPUESTA, avisos: { mesasAbiertas: null } }
+
+    expect(resultadoDesdeElCierre(sinSaber)).toEqual({ turnoId: 'turno-1', cerradoEn: CERRADO, arqueos: ARQUEOS, mesasAbiertas: null })
   })
 
   it('una respuesta con el turno abierto es un error', () => {

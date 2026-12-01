@@ -7,6 +7,8 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
+    // Lo que corre `prisma db seed` (y `migrate dev` / `migrate reset`). Antes vivía en package.json#prisma, deprecado.
+    seed: "ts-node --transpile-only prisma/seed.ts",
   },
   datasource: {
     url: process.env["DATABASE_URL"]!,

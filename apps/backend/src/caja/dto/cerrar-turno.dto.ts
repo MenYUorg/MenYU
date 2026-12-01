@@ -5,12 +5,14 @@ import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDefined, IsNumber, 
 import { MetodoArqueo } from '../../common/caja.constant'
 import { TextoOpcional } from '../../common/texto-libre'
 import { MAX_CAJAS_POR_TURNO, MAX_MONTO, MAX_OBSERVACIONES_TURNO } from './abrir-turno.dto'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 /** Lo que se contó de un método al cerrar: de 0 al tope de Decimal(10,2), con hasta 2 decimales. Obligatorio. */
 function MontoDeclarado(): PropertyDecorator {
   return applyDecorators(
     ApiProperty({ example: 0, minimum: 0, maximum: MAX_MONTO, description: 'Hasta 2 decimales; 0 si no hubo' }),
-    IsNumber({ maxDecimalPlaces: 2 }),
+    IsNumber(),
+    EsMontoEnPesos(),
     Min(0),
     Max(MAX_MONTO),
   )

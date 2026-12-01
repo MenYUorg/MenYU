@@ -17,6 +17,7 @@ import { isAllowedOrigin } from '../common/is-allowed-origin'
 import { runSerializableTransaction } from '../common/run-serializable-transaction'
 import { SELECT_DISPONIBILIDAD, restauranteDisponible } from '../common/restaurante-disponible'
 import { atribucionDelCobro } from '../common/atribucion-del-cobro'
+import { restarMontos, sumarMontos } from '../common/montos'
 import { cerrarSesionDeMesa } from '../common/cerrar-sesion-de-mesa'
 import { cajaDeMercadoPago, cajaDelCobro } from '../caja/caja-del-cobro'
 import { MENSAJE_MP_NO_DISPONIBLE, traducirOperacionSimultanea } from '../caja/conflictos'
@@ -336,7 +337,7 @@ export class PaymentsService {
       const pagosAprobados = await tx.pago.findMany({
         where: { sesionId: pago.sesionId, estado: 'aprobado' },
       })
-      const totalCubierto = pagosAprobados.reduce((acc, p) => acc + Number(p.monto), 0)
+      const totalCubierto = sumarMontos(pagosAprobados.map((p) => p.monto))
       const sesionCubierta = totalCubierto >= totalSesion
 
       // La mesa quedó cobrada: el helper cancela lo que siga pendiente (p. ej. un MP que un comensal inició). El pago de
@@ -449,9 +450,9 @@ export class PaymentsService {
     const pagosAprobados = await client.pago.findMany({
       where: { sesionId, estado: 'aprobado' },
     })
-    const totalYaCobrado = pagosAprobados.reduce((acc, p) => acc + Number(p.monto), 0)
+    const totalYaCobrado = sumarMontos(pagosAprobados.map((p) => p.monto))
 
-    const saldo = total - totalYaCobrado
+    const saldo = restarMontos(total, totalYaCobrado)
     if (saldo <= 0) {
       throw new BadRequestException('Esta sesión ya está completamente pagada')
     }

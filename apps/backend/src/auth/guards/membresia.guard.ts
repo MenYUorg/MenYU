@@ -56,7 +56,7 @@ export class MembresiaGuard implements CanActivate {
   }
 
   private malDeclarada(request: RequestConUsuario, problema: string): never {
-    this.logger.error(`${request.method} ${request.url}: @RequiereRol ${problema}`)
+    this.logger.error(`${request.method} ${request.url?.split('?')[0]}: @RequiereRol ${problema}`)
     throw new ForbiddenException(SIN_PERMISO)
   }
 }

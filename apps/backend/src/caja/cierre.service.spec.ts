@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { accesoDeTest, CUENTAS, MUNDO } from '../test/acceso-de-test'
 import { BaseDeCaja, baseDeCajaVacia, conectarBaseDeCaja } from '../test/caja-en-memoria'
@@ -363,9 +363,124 @@ describe('CierreService', () => {
       const res = await cerrar(soloPrincipal())
 
       expect(res.avisos.mesasAbiertas).toEqual([
-        { mesaId: 'mesa-2', mesaNumero: '2', iniciadaEn: new Date('2026-11-10T20:00:00Z') },
-        { mesaId: 'mesa-1', mesaNumero: '1', iniciadaEn: new Date('2026-11-10T22:00:00Z') },
+        { mesaId: 'mesa-2', mesaNumero: '2', iniciadaEn: new Date('2026-11-10T20:00:00Z'), mercadoPagoPendiente: false },
+        { mesaId: 'mesa-1', mesaNumero: '1', iniciadaEn: new Date('2026-11-10T22:00:00Z'), mercadoPagoPendiente: false },
       ])
+    })
+
+    describe('mercadoPagoPendiente (un cobro de Mercado Pago puede estar en curso)', () => {
+      const AHORA = new Date('2026-11-30T15:00:00Z')
+      const haceMinutos = (min: number) => new Date(AHORA.getTime() - min * 60_000)
+      const pagoDe = (sesionId: string, extra: Partial<BaseDeCaja['pagos'][number]> = {}) =>
+        base.pagos.push({
+          id: `p-${base.pagos.length}`,
+          turnoCajaId: null,
+          metodo: 'mercadopago',
+          estado: 'pendiente',
+          monto: D(100),
+          propina: D(0),
+          sesionId,
+          createdAt: haceMinutos(5),
+          ...extra,
+        })
+      const sesion = (id: string, mesaId = 'mesa-1') => base.sesiones.push({ id, mesaId, estado: 'activa', iniciadaEn: haceMinutos(120) })
+      const flagDe = async () => (await cerrar(soloPrincipal())).avisos.mesasAbiertas?.map((m) => [m.mesaId, m.mercadoPagoPendiente])
+
+      beforeEach(() => {
+        jest.useFakeTimers({ now: AHORA, doNotFake: ['nextTick', 'setImmediate'] })
+      })
+      afterEach(() => {
+        jest.useRealTimers()
+      })
+
+      it('un pendiente de Mercado Pago de 5 minutos lo marca; el de 31, no', async () => {
+        sesion('s1', 'mesa-1')
+        sesion('s2', 'mesa-2')
+        pagoDe('s1', { createdAt: haceMinutos(5) })
+        pagoDe('s2', { createdAt: haceMinutos(31) })
+
+        expect(await flagDe()).toEqual([['mesa-1', true], ['mesa-2', false]])
+      })
+
+      it('el borde: uno de exactamente 30 minutos todavía cuenta', async () => {
+        sesion('s1')
+        pagoDe('s1', { createdAt: haceMinutos(30) })
+
+        expect(await flagDe()).toEqual([['mesa-1', true]])
+      })
+
+      it.each([
+        ['un efectivo pendiente', { metodo: 'efectivo' }],
+        ['un pago aprobado', { estado: 'aprobado' }],
+        ['un pago cancelado', { estado: 'cancelado' }],
+        ['un pago rechazado', { estado: 'rechazado' }],
+      ])('%s no lo marca', async (_caso, extra) => {
+        sesion('s1')
+        pagoDe('s1', extra)
+
+        expect(await flagDe()).toEqual([['mesa-1', false]])
+      })
+
+      it('una mesa con dos sesiones activas queda marcada si alguna tiene el pendiente', async () => {
+        sesion('s1', 'mesa-1')
+        sesion('s2', 'mesa-1')
+        pagoDe('s2')
+
+        expect(await flagDe()).toEqual([['mesa-1', true]])
+      })
+
+      it('pide solo el primer pago pendiente reciente de cada sesión', async () => {
+        sesion('s1')
+
+        await cerrar(soloPrincipal())
+
+        expect(prisma.sesionMesa.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            select: expect.objectContaining({
+              pagos: { where: { metodo: 'mercadopago', estado: 'pendiente', createdAt: { gte: haceMinutos(30) } }, select: { id: true }, take: 1 },
+            }),
+          }),
+        )
+      })
+    })
+
+    it('si falla la lectura de después del commit, el cierre responde igual con mesasAbiertas null y lo deja en el log sin los valores del error', async () => {
+      // Arrange: la única llamada a sesionMesa.findMany del service es la de después de la transacción (el test de arriba lo verifica)
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+      prisma.sesionMesa.findMany.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('valor-sensible@ejemplo.com 99887766', { code: 'P2024', clientVersion: 'test' }),
+      )
+
+      // Act
+      const res = await cerrar(soloPrincipal())
+
+      // Assert
+      expect(res.avisos).toEqual({ mesasAbiertas: null })
+      expect(res.turno.cerradoEn).not.toBeNull()
+      expect(base.turnos[0].cerradoEn).toBeInstanceOf(Date)
+      expect(arqueosDe('ap-1')).toHaveLength(4)
+      expect(warn).toHaveBeenCalledTimes(1)
+      const mensaje = String(warn.mock.calls[0][0])
+      expect(mensaje).toContain('P2024')
+      expect(mensaje).not.toContain('valor-sensible')
+      expect(mensaje).not.toContain('99887766')
+      warn.mockRestore()
+    })
+
+    it('y un segundo cierre después de eso da 409: no se cierra dos veces', async () => {
+      // Arrange
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+      prisma.sesionMesa.findMany.mockRejectedValueOnce(new Error('se cayó la lectura'))
+      await cerrar(soloPrincipal())
+
+      // Act
+      const err = await errorDe(cerrar(soloPrincipal()))
+
+      // Assert
+      expect(err).toBeInstanceOf(ConflictException)
+      expect(err.message).toBe(MENSAJE_TURNO_CERRADO)
+      expect(arqueosDe('ap-1')).toHaveLength(4)
+      warn.mockRestore()
     })
   })
 })

@@ -1,10 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { AuthRetryableFetchError } from '@supabase/supabase-js'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tieneAcceso } from './apps'
 import { clienteAuth } from './cliente'
 import { irA, recargar } from './ir'
 import { obtenerPerfil } from './perfil'
+import { INTERVALO_DE_REVALIDACION_MS } from './revalidacion'
 import { RequireAuth, usePerfil } from './RequireAuth'
 import { crearAuthSimulado, perfil, sesion, type AuthSimulado } from './test/authSimulado'
 
@@ -96,6 +98,17 @@ describe('RequireAuth', () => {
     expect(irA).not.toHaveBeenCalled()
   })
 
+  // B-59: con el backend caído (o sin acceso a /auth/me) no había forma de salir ni de entrar con otra cuenta
+  it('desde la pantalla de error se puede cerrar sesión', async () => {
+    vi.mocked(obtenerPerfil).mockResolvedValue({ tipo: 'error' })
+    renderizar()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cerrar sesión' }))
+
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    await waitFor(() => expect(irA).toHaveBeenCalledWith('https://auth.menyu-app.com/'))
+  })
+
   it('el error se puede mostrar con la pantalla de la app', async () => {
     vi.mocked(obtenerPerfil).mockResolvedValue({ tipo: 'error' })
     render(
@@ -136,6 +149,77 @@ describe('RequireAuth', () => {
     await waitFor(() => {
       window.dispatchEvent(new Event('focus'))
       expect(recargar).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('al abrir sin red y con el token vencido ofrece reintentar, sin ir al login (B-44)', async () => {
+    auth.getSession.mockResolvedValueOnce({ data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) } as never)
+    renderizar()
+
+    expect(await screen.findByRole('button', { name: 'Reintentar' })).toBeInTheDocument()
+    expect(irA).not.toHaveBeenCalled()
+  })
+
+  // B-50: el perfil se pedía una sola vez: a quien le quitaban el acceso le quedaban las pantallas, con errores sueltos
+  describe('con la app abierta, el acceso se vuelve a revisar', () => {
+    afterEach(() => vi.useRealTimers())
+
+    async function entrar(despues: Awaited<ReturnType<typeof obtenerPerfil>>) {
+      vi.mocked(obtenerPerfil).mockResolvedValueOnce({ tipo: 'ok', perfil: perfil(['OWNER']) }).mockResolvedValue(despues)
+      renderizar()
+      await screen.findByText('Hola a@menyu.com')
+      await act(async () => {})
+    }
+    const volver = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+
+    it('si le quitaron todo (403), al volver a la pestaña va a "sin acceso"', async () => {
+      await entrar({ tipo: 'sin-acceso' })
+
+      await volver()
+
+      expect(irA).toHaveBeenCalledWith('https://auth.menyu-app.com/sin-acceso')
+    })
+
+    it('si le cambiaron el rol, la app se recarga', async () => {
+      await entrar({ tipo: 'ok', perfil: perfil(['GERENTE']) })
+
+      await volver()
+
+      expect(recargar).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['sigue igual', { tipo: 'ok' as const, perfil: perfil(['OWNER']) }],
+      ['solo cambió un nombre', { tipo: 'ok' as const, perfil: { ...perfil(['OWNER']), nombre: 'Otro nombre' } }],
+      ['el backend no responde', { tipo: 'error' as const }],
+    ])('si %s, no pasa nada', async (_caso, despues) => {
+      await entrar(despues)
+
+      await volver()
+
+      expect(obtenerPerfil).toHaveBeenCalledTimes(2)
+      expect(recargar).not.toHaveBeenCalled()
+      expect(irA).not.toHaveBeenCalled()
+    })
+
+    it('al volver, el navegador avisa dos veces (foco y visibilidad) y el perfil se pide una sola', async () => {
+      await entrar({ tipo: 'ok', perfil: perfil(['OWNER']) })
+
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      expect(obtenerPerfil).toHaveBeenCalledTimes(2)
+    })
+
+    it('también cada tanto, sin que nadie toque la pantalla', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      await entrar({ tipo: 'sin-acceso' })
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(INTERVALO_DE_REVALIDACION_MS) })
+
+      expect(irA).toHaveBeenCalledWith('https://auth.menyu-app.com/sin-acceso')
     })
   })
 

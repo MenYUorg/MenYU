@@ -121,7 +121,7 @@ describe('configurarApp', () => {
     })
 
     it('con NODE_ENV=production y sin la variable sigue apagado: no depende de NODE_ENV', async () => {
-      // Arrange: el Dockerfile fija NODE_ENV=production también en staging
+      // Arrange: con NODE_ENV=production el flag tampoco se mira
       const nodeEnvAntes = process.env.NODE_ENV
       process.env.NODE_ENV = 'production'
       delete process.env.SWAGGER_ENABLED

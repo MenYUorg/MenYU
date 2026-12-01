@@ -15,6 +15,9 @@ export const C = {
   orangeText: CORAL_OSCURO,
   navy:        '#2D3561',
   orangeSoft:  CORAL_SUAVE,
+  /** El ámbar del distintivo "Modificado" de Mis pedidos (un plato que el mozo cambió): fondo suave y texto oscuro, 8,2:1. */
+  amberSoft:   '#FEF3C7',
+  amberText:   '#78350F',
   bg:          '#F7F7F8',
   text:        '#1A1A2E',
   textSub:     GRIS_TEXTO,

@@ -1,5 +1,6 @@
 import { useSessionStore } from './sessionStore'
 import { useCarritoStore } from './carritoStore'
+import { useComensalStore } from './comensalStore'
 
 vi.mock('../services/api', async (importarOriginal) => ({
   ...(await importarOriginal<typeof import('../services/api')>()),
@@ -111,6 +112,21 @@ describe('sessionStore', () => {
   // ── openSession ───────────────────────────────────────────────────────────
 
   describe('openSession', () => {
+    // B-53: el comensal guardado es de una mesa en particular; con otra, el servidor no lo reconoce
+    it.each([
+      ['otra sesión', 'sesion-vieja', null],
+      ['la misma sesión', 'sesion-abc', 'com-1'],
+    ])('al entrar a %s, el comensal guardado queda como corresponde', async (_caso, anterior, queda) => {
+      const { api } = await import('../services/api')
+      vi.mocked(api.sessions.open).mockResolvedValue(SESION_RESPONSE)
+      useSessionStore.setState({ sesionId: anterior })
+      useComensalStore.setState({ comensalId: 'com-1', nombre: 'Ana' })
+
+      await useSessionStore.getState().openSession({ qrToken: 'qr-abc' })
+
+      expect(useComensalStore.getState().comensalId).toBe(queda)
+    })
+
     it('respuesta exitosa → actualiza el estado con los datos de sesión', async () => {
       const { api } = await import('../services/api')
       vi.mocked(api.sessions.open).mockResolvedValue(SESION_RESPONSE)

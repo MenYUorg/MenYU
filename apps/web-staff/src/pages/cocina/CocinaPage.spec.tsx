@@ -24,13 +24,15 @@ vi.mock('../../services/impresora', () => ({
 }))
 
 const oyentes: { nuevo?: (p: Pedido) => void; actualizado?: (p: Pedido) => void; editado?: (p: Pedido) => void } = {}
-const desuscribir = { nuevo: vi.fn(), actualizado: vi.fn(), editado: vi.fn() }
+const desuscribir = { nuevo: vi.fn(), actualizado: vi.fn(), editado: vi.fn(), reconectado: vi.fn() }
+let volverALaConexion: (() => void) | undefined
 vi.mock('../../services/socket', () => ({
   joinRestauranteComoCocina: vi.fn(),
   cerrarSesion: vi.fn(),
   onPedidoNuevo: vi.fn((fn) => { oyentes.nuevo = fn; return desuscribir.nuevo }),
   onPedidoActualizado: vi.fn((fn) => { oyentes.actualizado = fn; return desuscribir.actualizado }),
   onPedidoEditado: vi.fn((fn) => { oyentes.editado = fn; return desuscribir.editado }),
+  onReconectado: vi.fn((fn) => { volverALaConexion = fn; return desuscribir.reconectado }),
 }))
 
 function Destino() {
@@ -263,6 +265,81 @@ describe('CocinaPage', () => {
       await montar()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Test' })) })
       expect(impresoraMock.testPrint).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // B-26 de docs/calidad/revision-bugs: durante un corte, el pedido que pasaba a preparación se perdía; tocar "Actualizar" lo
+  // mostraba pero como si ya hubiera entrado: sin sonido y sin comanda impresa. Un plato que nadie prepara.
+  describe('lo que entró mientras la pantalla no escuchaba (B-26)', () => {
+    const PERDIDO = pedido('perdido-7', 'en_preparacion')
+    /** Abre con un pedido y después hace que la API ya devuelva uno más (entró durante el corte). */
+    async function abrirYPerderUno() {
+      await abrir([EN_PREP], [])
+      tonos.length = 0
+      impresoraMock.imprimirPedido.mockClear()
+      pedidosApi.getByRestaurante.mockImplementation((_r: string, f?: { estado?: string }) =>
+        Promise.resolve(f?.estado === 'en_preparacion' ? [EN_PREP, PERDIDO] : []) as never,
+      )
+    }
+
+    it('la primera carga no suena ni imprime: lo que ya estaba no es una novedad', async () => {
+      await abrir([EN_PREP], [])
+
+      expect(tonos).toHaveLength(0)
+      expect(impresoraMock.imprimirPedido).not.toHaveBeenCalled()
+    })
+
+    it('al recuperar la conexión vuelve a pedir los pedidos, y el que entró suena y se imprime', async () => {
+      await abrirYPerderUno()
+
+      await act(async () => { volverALaConexion!() })
+
+      expect(await screen.findByText('Mesa 7')).toBeInTheDocument()
+      expect(tonos.length).toBeGreaterThan(0)
+      expect(impresoraMock.imprimirPedido).toHaveBeenCalledTimes(1)
+      expect(impresoraMock.imprimirPedido.mock.calls[0][0]).toMatchObject({ id: 'perdido-7' })
+    })
+
+    it('"Actualizar" también lo trata como un pedido que entra', async () => {
+      await abrirYPerderUno()
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Actualizar/ })) })
+
+      expect(await screen.findByText('Mesa 7')).toBeInTheDocument()
+      expect(impresoraMock.imprimirPedido).toHaveBeenCalledTimes(1)
+    })
+
+    it('no vuelve a sonar ni a imprimir lo que ya había entrado', async () => {
+      await abrirYPerderUno()
+      await act(async () => { volverALaConexion!() })
+      tonos.length = 0
+      impresoraMock.imprimirPedido.mockClear()
+
+      await act(async () => { volverALaConexion!() })
+
+      expect(tonos).toHaveLength(0)
+      expect(impresoraMock.imprimirPedido).not.toHaveBeenCalled()
+    })
+
+    it('uno que ya se marcó listo durante el corte aparece, pero no se imprime', async () => {
+      await abrir([], [])
+      impresoraMock.imprimirPedido.mockClear()
+      pedidosApi.getByRestaurante.mockImplementation((_r: string, f?: { estado?: string }) =>
+        Promise.resolve(f?.estado === 'listo' ? [pedido('listo-8', 'listo')] : []) as never,
+      )
+
+      await act(async () => { volverALaConexion!() })
+
+      expect(await screen.findByText('Mesa 8')).toBeInTheDocument()
+      expect(impresoraMock.imprimirPedido).not.toHaveBeenCalled()
+    })
+
+    it('al salir de la pantalla deja de escuchar la reconexión', async () => {
+      const { unmount } = await abrir()
+
+      unmount()
+
+      expect(desuscribir.reconectado).toHaveBeenCalled()
     })
   })
 

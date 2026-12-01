@@ -3,12 +3,15 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
-import { Pago, Prisma } from '@prisma/client'
+import { normalizeIp } from '@nestjs/throttler'
+import { Pago, Prisma, SesionMesa } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { MenyuGateway } from '../gateway/menyu.gateway'
 import { SessionJwtPayload } from '../auth/guards/session-auth.guard'
@@ -17,7 +20,7 @@ import { AccesoService } from '../auth/supabase/acceso.service'
 import { CuentaDeClienteService } from '../auth/supabase/cuenta-de-cliente.service'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { cajaDelCobro } from '../caja/caja-del-cobro'
-import { traducirOperacionSimultanea } from '../caja/conflictos'
+import { esUnicoViolado, MENSAJE_OPERACION_SIMULTANEA, traducirOperacionSimultanea } from '../caja/conflictos'
 import { dondeMesaVisible, visibilidadDeMesas } from '../caja/visibilidad-de-mesas'
 import { OpenSessionDto } from './dto/open-session.dto'
 import { RegistrarCobroDto } from './dto/registrar-cobro.dto'
@@ -25,6 +28,7 @@ import { DivisionService } from '../comensales/division.service'
 import { runSerializableTransaction } from '../common/run-serializable-transaction'
 import { atribucionDelCobro } from '../common/atribucion-del-cobro'
 import { cerrarSesionDeMesa } from '../common/cerrar-sesion-de-mesa'
+import { restarMontos, sumarMontos, totalDeItems } from '../common/montos'
 import { LimiteIntentos } from '../common/limite-intentos'
 import { EDITOR_INCLUDE, editorDe } from '../pedidos/editor-de-la-edicion'
 import { restauranteDisponible, SELECT_DISPONIBILIDAD } from '../common/restaurante-disponible'
@@ -39,13 +43,26 @@ import {
 // Más viejo que esto se considera abandonado y se cancela sin aviso.
 const VENTANA_MP_PENDIENTE_MS = 10 * 60 * 1000
 
-// Límite de intentos fallidos al entrar a una mesa (fuerza bruta). Se cuentan fallos, no requests
-// por IP: el proxy de Railway y el wifi compartido de un local harían bloquear a todos.
-// El PIN (4 dígitos) se cuenta por restaurante y el código de sesión (3 dígitos) por mesa.
-// El ingreso por QR (un UUID) no se limita. Ver las limitaciones en LimiteIntentos.
+// Límite de intentos fallidos al entrar a una mesa (fuerza bruta). El PIN (4 dígitos) se cuenta por restaurante y el código de
+// sesión (3 dígitos) por mesa, los dos además por IP: contando solo por restaurante, cualquiera dejaba a todos afuera con diez
+// intentos (B-42). El tope sin IP, más alto, frena a quien prueba desde muchas. El ingreso por QR (un UUID) no cuenta fallos.
+// Ver las limitaciones en LimiteIntentos.
 const MINUTO_MS = 60_000
 export const LIMITE_PIN = { maxFallos: 10, ventanaMs: 10 * MINUTO_MS, bloqueoMs: 15 * MINUTO_MS }
+export const LIMITE_PIN_DEL_RESTAURANTE = { ...LIMITE_PIN, maxFallos: 40 }
 export const LIMITE_CODIGO_SESION = { maxFallos: 5, ventanaMs: 10 * MINUTO_MS, bloqueoMs: 15 * MINUTO_MS }
+export const LIMITE_CODIGO_DE_LA_MESA = { ...LIMITE_CODIGO_SESION, maxFallos: 15 }
+// Cada apertura suma un participante a la mesa (B-46). El límite por IP es holgado porque el salón comparte la del wifi. No hay
+// tope de personas por mesa: cualquiera con el QR la llenaría y dejaría afuera a los que están sentados.
+export const LIMITE_APERTURAS = { maxFallos: 60, ventanaMs: MINUTO_MS, bloqueoMs: MINUTO_MS, motivo: 'Demasiados ingresos seguidos desde esta conexión' }
+
+/**
+ * A nombre de quién figura un cobro: el mozo o la cuenta que lo registró. El texto guardado lo escribía quien cobraba (B-47):
+ * solo queda para los cobros viejos que no tienen ninguno de los dos.
+ */
+function quienCobro(pago: { cobradoPorNombre: string | null; mozo?: { nombre: string } | null; usuario?: { nombre: string } | null }): string | null {
+  return pago.mozo?.nombre ?? pago.usuario?.nombre ?? pago.cobradoPorNombre
+}
 
 function haceMinutos(createdAt: Date, ahora: number): string {
   const min = Math.floor((ahora - createdAt.getTime()) / 60_000)
@@ -98,7 +115,10 @@ export interface SessionActivaResult {
     createdAt: string
     items: {
       id: string
+      /** La cantidad original del pedido. */
       cantidad: number
+      /** La que corrigió el mozo (0 si anuló el plato); `null` si no la tocó. La que se cobra es `cantidadEditada ?? cantidad`. */
+      cantidadEditada: number | null
       precioUnitario: number
       itemNombre: string
       modificaciones: { ingredienteNombre: string; tipo: string }[]
@@ -110,7 +130,10 @@ export interface SessionActivaResult {
 export class SessionsService {
   private readonly logger = new Logger(SessionsService.name)
   private readonly intentosPin = new LimiteIntentos(LIMITE_PIN)
+  private readonly intentosPinDelRestaurante = new LimiteIntentos(LIMITE_PIN_DEL_RESTAURANTE)
   private readonly intentosCodigoSesion = new LimiteIntentos(LIMITE_CODIGO_SESION)
+  private readonly intentosCodigoDeLaMesa = new LimiteIntentos(LIMITE_CODIGO_DE_LA_MESA)
+  private readonly aperturas = new LimiteIntentos(LIMITE_APERTURAS)
 
   constructor(
     private readonly prisma: PrismaService,
@@ -146,33 +169,55 @@ export class SessionsService {
     }
 
     const codigoSesion = this.generateCodigoSesion()
-    const [sesion] = await this.prisma.$transaction([
-      this.prisma.sesionMesa.create({
-        data: { mesaId: mesa.id, clienteId: null, codigoSesion },
-      }),
-      this.prisma.mesa.update({
-        where: { id: mesa.id },
-        data: { estado: 'ocupada' },
-      }),
-    ])
+    try {
+      const [sesion] = await this.prisma.$transaction([
+        this.prisma.sesionMesa.create({
+          data: { mesaId: mesa.id, clienteId: null, codigoSesion },
+        }),
+        this.prisma.mesa.update({
+          where: { id: mesa.id },
+          data: { estado: 'ocupada' },
+        }),
+      ])
 
-    return {
-      sesionId: sesion.id,
-      mesaId: mesa.id,
-      restauranteId: mesa.restauranteId,
-      codigoSesion,
-      numeroMesa: mesa.numero,
-      esNueva: true,
+      this.gateway.emitSesionAbierta(mesa.restauranteId, { sesionId: sesion.id, mesaId: mesa.id })
+      return {
+        sesionId: sesion.id,
+        mesaId: mesa.id,
+        restauranteId: mesa.restauranteId,
+        codigoSesion,
+        numeroMesa: mesa.numero,
+        esNueva: true,
+      }
+    } catch (err) {
+      // Un comensal abrió la misma mesa un instante antes (índice único parcial `sesion_mesa_mesa_id_activa_key`): se usa
+      // su sesión, como si el mozo hubiera llegado después.
+      if (!esUnicoViolado(err, 'SesionMesa', ['mesa_id'])) throw err
+      const ganadora = await this.prisma.sesionMesa.findFirst({ where: { mesaId: mesa.id, estado: 'activa' } })
+      if (!ganadora) throw new ConflictException(MENSAJE_OPERACION_SIMULTANEA)
+      return {
+        sesionId: ganadora.id,
+        mesaId: mesa.id,
+        restauranteId: mesa.restauranteId,
+        codigoSesion: ganadora.codigoSesion,
+        numeroMesa: mesa.numero,
+        esNueva: false,
+      }
     }
   }
 
-  async open(dto: OpenSessionDto, authHeader?: string): Promise<OpenSessionResult> {
+  async open(dto: OpenSessionDto, authHeader?: string, ip?: string): Promise<OpenSessionResult> {
     if (!dto.tableCode && (!dto.restauranteId || !dto.pin)) {
       throw new BadRequestException('Debe proveer tableCode o restauranteId + pin')
     }
 
+    // Sin IP (la conexión ya se cerró) todas comparten un contador: se limita de más, nunca de menos.
+    const origen = normalizeIp(ip ?? '') || 'desconocida'
+    this.aperturas.verificar(origen)
+    this.aperturas.registrarFallo(origen)
+
     // Primero la mesa: si no existe (o es de otro restaurante) no se crea un cliente "Invitado" de más.
-    const mesa = await this.resolveMesaContandoFallosDePin(dto)
+    const mesa = await this.resolveMesaContandoFallosDePin(dto, origen)
 
     const sesionActiva = await this.prisma.sesionMesa.findFirst({
       where: { mesaId: mesa.id, estado: 'activa' },
@@ -188,55 +233,52 @@ export class SessionsService {
     // Unirse a una sesión abierta en modo seguro pide el código (salvo el primer cliente de una sesión que abrió el staff).
     let esAnfitrionDeStaff = false
     if (sesionActiva) {
-      // Si la sesión fue abierta por staff (clienteId = null),
-      // el primer cliente real se convierte en anfitrión sin PIN.
-      const esSesionStaff = sesionActiva.clienteId === null
-      const yaHayParticipantes = await this.prisma.sesionMesaCliente.count({
-        where: { sesionId: sesionActiva.id },
-      }) > 0
-      esAnfitrionDeStaff = esSesionStaff && !yaHayParticipantes
-
-      if (!esAnfitrionDeStaff && mesa.restaurante.modoSesion === 'seguro') {
-        if (!dto.codigoSesion) {
-          throw new ForbiddenException('Esta mesa requiere código de sesión para unirse')
-        }
-        this.intentosCodigoSesion.verificar(mesa.id)
-        if (dto.codigoSesion !== sesionActiva.codigoSesion) {
-          this.intentosCodigoSesion.registrarFallo(mesa.id)
-          throw new ForbiddenException('Código de sesión incorrecto')
-        }
-      }
+      esAnfitrionDeStaff = await this.validarIngresoASesionAbierta(sesionActiva, mesa, origen, dto.codigoSesion)
     }
 
     // Todas las validaciones que rechazan van antes: un rechazo no crea al cliente "Invitado".
     const clienteId = await this.resolveClienteId(authHeader)
 
-    let sesionId: string
-    let codigoSesion: string
-    let esAnfitrion: boolean
+    let sesionAUnirse = sesionActiva
+    let sesionId = ''
+    let codigoSesion = ''
+    let esAnfitrion = false
 
-    if (!sesionActiva) {
+    if (!sesionAUnirse) {
       codigoSesion = this.generateCodigoSesion()
-      const [sesion] = await this.prisma.$transaction([
-        this.prisma.sesionMesa.create({
-          data: {
-            mesaId: mesa.id,
-            clienteId,
-            codigoSesion,
-            participantes: { create: { clienteId, orden: 1 } },
-          },
-        }),
-        this.prisma.mesa.update({
-          where: { id: mesa.id },
-          data: { estado: 'ocupada' },
-        }),
-      ])
-      sesionId = sesion.id
-      esAnfitrion = true
-    } else {
-      sesionId     = sesionActiva.id
-      codigoSesion = sesionActiva.codigoSesion
-      esAnfitrion  = esAnfitrionDeStaff
+      try {
+        const [sesion] = await this.prisma.$transaction([
+          this.prisma.sesionMesa.create({
+            data: {
+              mesaId: mesa.id,
+              clienteId,
+              codigoSesion,
+              participantes: { create: { clienteId, orden: 1 } },
+            },
+          }),
+          this.prisma.mesa.update({
+            where: { id: mesa.id },
+            data: { estado: 'ocupada' },
+          }),
+        ])
+        sesionId = sesion.id
+        esAnfitrion = true
+        this.gateway.emitSesionAbierta(mesa.restauranteId, { sesionId, mesaId: mesa.id })
+      } catch (err) {
+        // Otra persona abrió esta misma mesa un instante antes: lo impide el índice único parcial
+        // `sesion_mesa_mesa_id_activa_key`. Este escaneo pasa a ser el de un segundo cliente y entra con las mismas reglas
+        // que si hubiera llegado después (en modo seguro, con el código).
+        if (!esUnicoViolado(err, 'SesionMesa', ['mesa_id'])) throw err
+        sesionAUnirse = await this.prisma.sesionMesa.findFirst({ where: { mesaId: mesa.id, estado: 'activa' } })
+        if (!sesionAUnirse) throw new ConflictException(MENSAJE_OPERACION_SIMULTANEA)
+        esAnfitrionDeStaff = await this.validarIngresoASesionAbierta(sesionAUnirse, mesa, origen, dto.codigoSesion)
+      }
+    }
+
+    if (sesionAUnirse) {
+      sesionId = sesionAUnirse.id
+      codigoSesion = sesionAUnirse.codigoSesion
+      esAnfitrion = esAnfitrionDeStaff
 
       const yaParticipa = await this.prisma.sesionMesaCliente.findUnique({
         where: { sesionId_clienteId: { sesionId, clienteId } },
@@ -310,7 +352,7 @@ export class SessionsService {
       this.prisma.sesionMesaCliente.count({ where: { sesionId: sesion.id } }),
       this.prisma.pedidoItem.findMany({
         where: { pedido: { sesionId: sesion.id, estado: { not: 'cancelado' } } },
-        select: { precioUnitario: true, cantidad: true },
+        select: { precioUnitario: true, cantidad: true, cantidadEditada: true },
       }),
       this.prisma.llamadoMozo.findFirst({
         where: { sesionId: sesion.id, estado: 'pendiente' },
@@ -336,10 +378,7 @@ export class SessionsService {
       }),
     ])
 
-    const totalAcumulado = itemsParaTotal.reduce(
-      (acc, item) => acc + Number(item.precioUnitario) * item.cantidad,
-      0,
-    )
+    const totalAcumulado = totalDeItems(itemsParaTotal)
 
     return {
       sesionId: sesion.id,
@@ -356,6 +395,7 @@ export class SessionsService {
         items: p.items.map((pi) => ({
           id: pi.id,
           cantidad: pi.cantidad,
+          cantidadEditada: pi.cantidadEditada,
           precioUnitario: Number(pi.precioUnitario),
           itemNombre: pi.item.nombre,
           modificaciones: pi.mods.map((mod) => ({
@@ -394,11 +434,7 @@ export class SessionsService {
         (acc, p) => acc + p.items.reduce((sum, i) => sum + (i.cantidadEditada ?? i.cantidad), 0),
         0,
       )
-      const totalAcumulado = s.pedidos.reduce(
-        (acc, p) =>
-          acc + p.items.reduce((sum, i) => sum + Number(i.precioUnitario) * (i.cantidadEditada ?? i.cantidad), 0),
-        0,
-      )
+      const totalAcumulado = totalDeItems(s.pedidos.flatMap((p) => p.items))
       const quierePagar = s.pagos.some(
         (p) => p.metodo === 'efectivo' && p.estado === 'pendiente' && !p.fechaCobro,
       )
@@ -452,11 +488,7 @@ export class SessionsService {
         .filter((p) => p.estado === 'aprobado')
         .sort((a, b) => (a.fechaCobro?.getTime() ?? 0) - (b.fechaCobro?.getTime() ?? 0))
 
-      const totalCobrado = s.pedidos.reduce(
-        (acc, p) =>
-          acc + p.items.reduce((sum, i) => sum + Number(i.precioUnitario) * (i.cantidadEditada ?? i.cantidad), 0),
-        0,
-      )
+      const totalCobrado = totalDeItems(s.pedidos.flatMap((p) => p.items))
 
       let metodoPago: string
       let cobradoPorNombre: string | null
@@ -466,7 +498,7 @@ export class SessionsService {
       if (pagosAprobados.length === 1) {
         const pago = pagosAprobados[0]
         metodoPago = pago.metodo
-        cobradoPorNombre = pago.cobradoPorNombre ?? pago.mozo?.nombre ?? pago.usuario?.nombre ?? null
+        cobradoPorNombre = quienCobro(pago)
         referenciaExterna = pago.referenciaExterna ?? null
         fechaCobro = pago.fechaCobro?.toISOString() ?? s.cerradaEn?.toISOString() ?? ''
       } else if (pagosAprobados.length > 1) {
@@ -498,7 +530,7 @@ export class SessionsService {
           id: p.id,
           metodo: p.metodo,
           estado: p.estado,
-          cobradoPorNombre: p.cobradoPorNombre,
+          cobradoPorNombre: quienCobro(p),
           referenciaExterna: p.referenciaExterna,
           fechaCobro: p.fechaCobro?.toISOString() ?? null,
         })),
@@ -552,15 +584,7 @@ export class SessionsService {
     })
 
     return sesiones.map((s) => {
-      const totalSesion = s.pedidos.reduce(
-        (acc, p) =>
-          acc +
-          p.items.reduce(
-            (sum, i) => sum + Number(i.precioUnitario) * (i.cantidadEditada ?? i.cantidad),
-            0,
-          ),
-        0,
-      )
+      const totalSesion = totalDeItems(s.pedidos.flatMap((p) => p.items))
 
       return {
         sesionId: s.id,
@@ -570,10 +594,7 @@ export class SessionsService {
         cantidadPedidos: s.pedidos.length,
         totalSesion,
         pedidos: s.pedidos.map((p) => {
-          const totalPedido = p.items.reduce(
-            (sum, i) => sum + Number(i.precioUnitario) * (i.cantidadEditada ?? i.cantidad),
-            0,
-          )
+          const totalPedido = totalDeItems(p.items)
           return {
             id: p.id,
             estado: p.estado,
@@ -647,8 +668,8 @@ export class SessionsService {
       const pagosAprobadosPrevios = await tx.pago.findMany({
         where: { sesionId, estado: ESTADO_PAGO_APROBADO },
       })
-      const totalYaCobrado = pagosAprobadosPrevios.reduce((acc, p) => acc + Number(p.monto), 0)
-      const saldoPendiente = totalSesion - totalYaCobrado
+      const totalYaCobrado = sumarMontos(pagosAprobadosPrevios.map((p) => p.monto))
+      const saldoPendiente = restarMontos(totalSesion, totalYaCobrado)
       if (saldoPendiente <= 0) {
         throw new BadRequestException('Esta sesión ya está completamente pagada')
       }
@@ -689,7 +710,6 @@ export class SessionsService {
             metodo: dto.metodoPago,
             mozoId,
             usuarioId,
-            cobradoPorNombre: dto.cobradoPorNombre,
             referenciaExterna: dto.referenciaExterna,
             fechaCobro,
             turnoCajaId,
@@ -705,7 +725,6 @@ export class SessionsService {
             estado: ESTADO_PAGO_APROBADO,
             mozoId,
             usuarioId,
-            cobradoPorNombre: dto.cobradoPorNombre,
             referenciaExterna: dto.referenciaExterna,
             fechaCobro,
             turnoCajaId,
@@ -717,7 +736,7 @@ export class SessionsService {
       const pagosAprobados = await tx.pago.findMany({
         where: { sesionId, estado: ESTADO_PAGO_APROBADO },
       })
-      const totalCubierto = pagosAprobados.reduce((acc, p) => acc + Number(p.monto), 0)
+      const totalCubierto = sumarMontos(pagosAprobados.map((p) => p.monto))
 
       if (totalCubierto >= totalSesion) {
         // El helper cancela lo que quede pendiente (p. ej. un segundo efectivo). Si da false, se revierte el cobro.
@@ -751,6 +770,37 @@ export class SessionsService {
    * el de la cuenta de Supabase (Fase 4b de docs/auth/specs/auth.md), que se verifica con el JWKS del proyecto (ES256
    * o RS256). Sin token, o con uno que no sirve, entra como invitado.
    */
+  /**
+   * Las reglas para entrar a una sesión que ya está abierta. Devuelve si quien entra es el anfitrión de una sesión que abrió
+   * el personal (el primer cliente real, que entra sin código); si no, en modo seguro pide el código de la sesión.
+   */
+  private async validarIngresoASesionAbierta(
+    sesionActiva: SesionMesa,
+    mesa: { id: string; restaurante: { modoSesion: string } },
+    origen: string,
+    codigoSesion: string | undefined,
+  ): Promise<boolean> {
+    // Si la sesión fue abierta por staff (clienteId = null), el primer cliente real se convierte en anfitrión sin PIN.
+    const esSesionStaff = sesionActiva.clienteId === null
+    const yaHayParticipantes = (await this.prisma.sesionMesaCliente.count({ where: { sesionId: sesionActiva.id } })) > 0
+    const esAnfitrionDeStaff = esSesionStaff && !yaHayParticipantes
+
+    if (!esAnfitrionDeStaff && mesa.restaurante.modoSesion === 'seguro') {
+      if (!codigoSesion) {
+        throw new ForbiddenException('Esta mesa requiere código de sesión para unirse')
+      }
+      const deEstaIp = `${mesa.id}|${origen}`
+      this.intentosCodigoSesion.verificar(deEstaIp)
+      this.intentosCodigoDeLaMesa.verificar(mesa.id)
+      if (codigoSesion !== sesionActiva.codigoSesion) {
+        this.intentosCodigoSesion.registrarFallo(deEstaIp)
+        this.intentosCodigoDeLaMesa.registrarFallo(mesa.id)
+        throw new ForbiddenException('Código de sesión incorrecto')
+      }
+    }
+    return esAnfitrionDeStaff
+  }
+
   private async resolveClienteId(authHeader?: string): Promise<string> {
     if (authHeader?.startsWith('Bearer ')) {
       const clienteId = await this.cuentas.clienteDe(authHeader.slice(7))
@@ -761,18 +811,23 @@ export class SessionsService {
   }
 
   /**
-   * resolveMesa, con el límite de intentos del PIN: si el restaurante está bloqueado responde 429 sin
-   * buscar la mesa, y un PIN que no existe cuenta como fallo. El ingreso por QR no pasa por el límite.
+   * resolveMesa, con el límite de intentos del PIN: si esa IP (o el restaurante entero) está bloqueada responde 429 sin
+   * buscar la mesa, y un PIN que no existe cuenta como fallo. El ingreso por QR no pasa por este límite.
    */
-  private async resolveMesaContandoFallosDePin(dto: OpenSessionDto) {
+  private async resolveMesaContandoFallosDePin(dto: OpenSessionDto, origen: string) {
     if (dto.tableCode) return this.resolveMesa(dto)
 
     const restauranteId = dto.restauranteId!
-    this.intentosPin.verificar(restauranteId)
+    const deEstaIp = `${restauranteId}|${origen}`
+    this.intentosPin.verificar(deEstaIp)
+    this.intentosPinDelRestaurante.verificar(restauranteId)
     try {
       return await this.resolveMesa(dto)
     } catch (e) {
-      if (e instanceof NotFoundException) this.intentosPin.registrarFallo(restauranteId)
+      if (e instanceof NotFoundException) {
+        this.intentosPin.registrarFallo(deEstaIp)
+        this.intentosPinDelRestaurante.registrarFallo(restauranteId)
+      }
       throw e
     }
   }

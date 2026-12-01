@@ -40,7 +40,7 @@ const RESPUESTA: CierreDeTurno = {
     { cajaId: 'c-barra', cajaNombre: 'Barra', fondoInicial: 5000, metodos: [fila('efectivo', 6350, 6300), fila('debito', 0, 0), fila('credito', 0, 0), fila('transferencia', 0, 0)] },
     { cajaId: 'c-terraza', cajaNombre: 'Terraza', fondoInicial: 1000, metodos: [fila('efectivo', 1000, 1000), fila('debito', 0, 0), fila('credito', 0, 0), fila('transferencia', 0, 0)] },
   ],
-  avisos: { mesasAbiertas: [{ mesaId: 'm7', mesaNumero: '7', iniciadaEn: ABIERTO }] },
+  avisos: { mesasAbiertas: [{ mesaId: 'm7', mesaNumero: '7', iniciadaEn: ABIERTO, mercadoPagoPendiente: false }] },
 }
 
 // El detalle del mismo turno, ya cerrado: las cajas por nombre, con el arqueo de la respuesta.

@@ -29,6 +29,8 @@ export function configurarApp(app: NestExpressApplication): void {
       callback(null, isAllowedOrigin(origin))
     },
     credentials: true,
+    // Para que el JS de los frontends pueda leer el id de correlación de la respuesta (logging/configuracion-de-logs.ts).
+    exposedHeaders: ['x-request-id'],
   })
   app.setGlobalPrefix('api', { exclude: [{ path: 'health', method: RequestMethod.GET }] })
   app.useGlobalPipes(pipeDeValidacion())

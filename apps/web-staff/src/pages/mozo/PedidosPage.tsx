@@ -10,7 +10,9 @@ import type { PedidoRico } from '../../services/api'
 import { puedeEditarPedidos, useNombreDelRol, useRestauranteId, useRolesActuales } from '../../store/contextoStore'
 import { PageHeader } from '../../components/PageHeader'
 import { useComandas } from '../../hooks/useComandas'
+import { vigilarConexion } from '../../utils/conexion'
 import { comandasListas } from '../../utils/comandasDeCocina'
+import { aplicarPedidoEditado } from '@menyu/ui/pedidos'
 import type { ComandaDeCocina } from '../../utils/comandasDeCocina'
 
 function getInitials(name?: string): string {
@@ -249,6 +251,8 @@ export function PedidosPage() {
     const socket: Socket = io(`${WS_URL}/ws`, { transports: ['websocket'], auth: authDelSocket })
     socketRef.current = socket
     socket.on('connect', () => { socket.emit('cocina:join', { restauranteId }) })
+    // Lo que pasó durante un corte no vuelve a llegar: se piden de nuevo los pedidos y las comandas (B-26)
+    const dejarDeVigilar = vigilarConexion(socket, () => { void fetchAll(); void recargarComandas() })
     socket.on('order:new', (pedido: PedidoRico) => {
       setPedidos((prev) => prev.some((p) => p.id === pedido.id) ? prev : [pedido, ...prev])
     })
@@ -261,8 +265,12 @@ export function PedidosPage() {
         const next = [...prev]; next[idx] = pedido; return next
       })
     })
-    return () => { socket.disconnect(); socketRef.current = null }
-  }, [restauranteId])
+    // Una edición (cantidades o anulación) la ven también los demás mozos, sin recargar.
+    socket.on('order:edited', (pedido: PedidoRico) => {
+      setPedidos((prev) => aplicarPedidoEditado(prev, pedido, ESTADOS))
+    })
+    return () => { dejarDeVigilar(); socket.disconnect(); socketRef.current = null }
+  }, [restauranteId, fetchAll, recargarComandas])
 
   const handleAvanzar = useCallback(async (id: string, nuevoEstado: EstadoPedido) => {
     setLoadingIds((prev) => new Set(prev).add(id))
@@ -298,11 +306,7 @@ export function PedidosPage() {
 
   const handleEditDone = useCallback((updated: PedidoRico) => {
     setEditingPedido(null)
-    if (updated.estado === 'anulado' || !ESTADOS.includes(updated.estado as EstadoPedido)) {
-      setPedidos((prev) => prev.filter((p) => p.id !== updated.id))
-    } else {
-      setPedidos((prev) => prev.map((p) => p.id === updated.id ? updated : p))
-    }
+    setPedidos((prev) => aplicarPedidoEditado(prev, updated, ESTADOS))
   }, [])
 
   const byEstado = (estado: EstadoPedido) =>

@@ -164,6 +164,25 @@ describe('los guards de cada vista', () => {
   })
 })
 
+// B-59: en cada carga aparecía un instante "no tenés restaurante", antes de que se armara el contexto
+describe('mientras se arma el contexto', () => {
+  it('quien tiene un restaurante nunca ve que no tiene ninguno, ni un instante', async () => {
+    const dibujado: string[] = []
+    const anotar = (cambios: MutationRecord[]) =>
+      cambios.forEach((c) => c.addedNodes.forEach((nodo) => dibujado.push(nodo.textContent ?? '')))
+    const observador = new MutationObserver(anotar)
+    observador.observe(document.body, { childList: true, subtree: true })
+
+    abrir('/', perfilDeMozo())
+    await screen.findByText('Panel del mozo')
+    anotar(observador.takeRecords())
+    observador.disconnect()
+
+    expect(dibujado.length).toBeGreaterThan(0)
+    expect(dibujado.filter((texto) => texto.includes('Todavía no tenés un restaurante asignado'))).toEqual([])
+  })
+})
+
 describe('quien no trabaja en ningún restaurante disponible', () => {
   it('ve el aviso en lugar de las pantallas y puede cerrar sesión', async () => {
     const ownerSinSucursales = perfilDePrueba({ membresias: [membresiaDeMarca('marca-1', [])] })

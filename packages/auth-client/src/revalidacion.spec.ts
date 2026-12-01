@@ -135,6 +135,22 @@ describe('useRevalidarSesion', () => {
     expect(a.alPerderla).not.toHaveBeenCalled()
   })
 
+  // B-44: con el token vencido y sin red, supabase-js contesta "sin sesión" con un error de red (la sesión sigue guardada)
+  it('sin sesión por un corte de red no se la da por perdida; sin ese error, sí', async () => {
+    const a = acciones()
+    renderHook(() => useRevalidarSesion('uid-1', a))
+    auth.getSession.mockResolvedValueOnce({ data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) } as never)
+
+    volverALaPestana()
+    await esperar()
+    expect(a.alPerderla).not.toHaveBeenCalled()
+
+    auth.sesion = null
+    volverALaPestana()
+    await esperar()
+    expect(a.alPerderla).toHaveBeenCalledTimes(1)
+  })
+
   it('si getSession falla, no avisa nada (se reintenta la próxima vez)', async () => {
     const a = acciones()
     renderHook(() => useRevalidarSesion('uid-1', a))

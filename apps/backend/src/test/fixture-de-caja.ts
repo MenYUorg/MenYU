@@ -157,6 +157,7 @@ export class FixtureDeCaja {
     mozoId?: string | null
     fechaCobro?: Date | null
     requiereRevision?: boolean
+    createdAt?: Date
   }): Promise<string> {
     const { propina = 0, ...resto } = datos
     return (await this.prisma.pago.create({ data: { ...resto, propina } })).id

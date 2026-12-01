@@ -13,6 +13,11 @@ interface PublicMenuStore {
   /** El restaurante cuyo menú se está pidiendo ahora (`null` si no hay un pedido en curso). */
   cargandoDe: string | null
   fetchMenu: (restauranteId: string) => Promise<void>
+  /**
+   * Reemplaza la carta que se está mirando por la nueva, sin pantalla de carga; si no llega, queda la que estaba (B-35).
+   * `true` si quedó la nueva.
+   */
+  actualizarMenu: (restauranteId: string) => Promise<boolean>
   getItemById: (id: string) => MenuPublicoItem | undefined
   clear: () => void
 }
@@ -24,6 +29,10 @@ export function menuEsDe(menu: MenuPublico | null, restauranteId: string | null 
 
 // Cada pedido lleva un número: la respuesta de un pedido que ya no es el último (se pasó a otro restaurante) se descarta.
 let pedidoMenu = 0
+// Lo mismo para las actualizaciones en segundo plano: un aviso posterior, o un pedido nuevo, dejan vieja a la anterior.
+let actualizacion = 0
+// El número de la última actualización que quedó puesta: un pedido anterior a ella que llegue después trae una carta vieja.
+let aplicada = 0
 
 export const usePublicMenuStore = create<PublicMenuStore>()((set, get) => ({
   menu: null,
@@ -38,6 +47,7 @@ export const usePublicMenuStore = create<PublicMenuStore>()((set, get) => ({
     if (loading && cargandoDe === restauranteId) return
 
     const pedido = ++pedidoMenu
+    const alPedir = ++actualizacion
     set({
       loading: true,
       error: null,
@@ -48,12 +58,12 @@ export const usePublicMenuStore = create<PublicMenuStore>()((set, get) => ({
     })
     try {
       const menu = await api.menu.publico(restauranteId)
-      if (pedido !== pedidoMenu) return
+      if (pedido !== pedidoMenu || aplicada > alPedir) return
       set({ menu })
       // El carrito se guarda en el navegador: con el menú nuevo se corrigen los precios que cambiaron.
       useCarritoStore.getState().repreciar(menu)
     } catch (e) {
-      if (pedido !== pedidoMenu) return
+      if (pedido !== pedidoMenu || aplicada > alPedir) return
       const status = (e as { status?: unknown } | null)?.status
       set({
         error: e instanceof Error ? e.message : 'Error al cargar el menú',
@@ -61,6 +71,34 @@ export const usePublicMenuStore = create<PublicMenuStore>()((set, get) => ({
       })
     } finally {
       if (pedido === pedidoMenu) set({ loading: false, cargandoDe: null })
+    }
+  },
+
+  actualizarMenu: async (restauranteId) => {
+    const { menu: actual, loading, cargandoDe } = get()
+    if (!menuEsDe(actual, restauranteId)) {
+      // Se está mirando (o llegando) la carta de otro restaurante: no se toca. La de este se pide al volver a ella.
+      if (actual || (loading && cargandoDe !== restauranteId)) return false
+      // Sin ninguna carta no hay nada que conservar: se pide como siempre.
+      await get().fetchMenu(restauranteId)
+      const { menu, error } = get()
+      return menuEsDe(menu, restauranteId) && !error
+    }
+
+    const vuelta = ++actualizacion
+    try {
+      const menu = await api.menu.publico(restauranteId)
+      if (vuelta !== actualizacion) return false
+      aplicada = vuelta
+      set({ menu, error: null, errorStatus: null })
+      useCarritoStore.getState().repreciar(menu)
+      return true
+    } catch (e) {
+      // Solo un 404 saca la carta: el restaurante se dio de baja. Con cualquier otro error la que está sigue sirviendo.
+      if (vuelta === actualizacion && (e as { status?: unknown } | null)?.status === 404) {
+        set({ menu: null, error: e instanceof Error ? e.message : 'Error al cargar el menú', errorStatus: 404 })
+      }
+      return false
     }
   },
 

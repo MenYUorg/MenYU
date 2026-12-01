@@ -172,6 +172,9 @@ model Cliente {
   @@map("cliente")
 }
 
+// Una mesa tiene a lo sumo una sesión activa: lo garantiza el índice único parcial `sesion_mesa_mesa_id_activa_key`
+// (`WHERE estado = 'activa'`), escrito a mano en la migración porque Prisma no lo puede expresar. Quien abre una mesa que otro
+// abrió un instante antes recibe el P2002 y se suma a la sesión ganadora (SessionsService.open).
 model SesionMesa {
   id            String    @id @default(uuid())
   mesaId        String    @map("mesa_id")

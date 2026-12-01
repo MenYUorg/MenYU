@@ -4,6 +4,7 @@ import { UsuarioAutenticado } from '../../auth/supabase/usuario-autenticado'
 import { PrismaService } from '../../prisma/prisma.service'
 import { HistorialRootService } from '../historial/historial-root.service'
 import { CrearRestauranteRootDto, EditarRestauranteRootDto } from '../marcas/dto/marca-root.dto'
+import { mensajeBajaConTurnoAbierto } from '../comun/turno-abierto'
 import { RootRestaurante } from '../root.types'
 
 // Lo único que ROOT ve de un restaurante. La dirección es de solo lectura; el logo, el modo de sesión, las mesas, el menú y los
@@ -96,6 +97,13 @@ export class RootRestaurantesService {
       const restaurante = await tx.restaurante.findUnique({ where: { id }, select: SELECT_RESTAURANTE })
       if (!restaurante) throw new NotFoundException('Restaurante no encontrado')
       if (restaurante.activo === activo) return aRestaurante(restaurante)
+
+      // Con la baja el personal pierde el acceso: un turno de caja abierto no lo podría cerrar nadie (B-20). Solo se mira si
+      // existe (el id): ROOT no ve los datos de la caja.
+      if (!activo) {
+        const turnoAbierto = await tx.turno.findFirst({ where: { restauranteId: id, cerradoEn: null }, select: { id: true } })
+        if (turnoAbierto) throw new ConflictException(mensajeBajaConTurnoAbierto(restaurante.nombre))
+      }
 
       const actualizado = await tx.restaurante.update({ where: { id }, data: { activo }, select: SELECT_RESTAURANTE })
 

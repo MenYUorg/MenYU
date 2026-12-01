@@ -159,6 +159,8 @@ describe('GerenceMesasPage', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
 
       expect(sesionesApi.mesaActiva).toHaveBeenCalledTimes(4)
+      // Y las mesas: una que se abrió o se cobró sin que llegara el aviso
+      expect(mesasApi.list).toHaveBeenCalledTimes(2)
     })
   })
 
@@ -197,7 +199,7 @@ describe('GerenceMesasPage', () => {
       expect(screen.queryByText('Mesa 9')).not.toBeInTheDocument()
     })
 
-    it.each(['sesion:cerrada', 'session:closed'])('"%s" libera la mesa de esa sesión', async (evento) => {
+    it.each(['sesion:cerrada', 'sesion:cobrada', 'session:closed'])('"%s" libera la mesa de esa sesión', async (evento) => {
       await abrirConMesas()
       await within(tile('2')).findByText('3 clientes')
 
@@ -207,6 +209,78 @@ describe('GerenceMesasPage', () => {
       expect(kpi('Ocupadas')).toBe('1')
       recibir(evento, { sesionId: 'no-existe' })
       expect(kpi('Ocupadas')).toBe('1')
+    })
+  })
+
+  // B-26 y B-27 de docs/calidad/revision-bugs: una mesa abierta por un comensal no aparecía ocupada y, tras un corte, el
+  // plano quedaba con lo viejo.
+  describe('el plano se mantiene al día', () => {
+    it('"sesion:abierta" vuelve a pedir las mesas y muestra la ocupada, sin la pantalla de carga', async () => {
+      await abrirConMesas([LIBRE])
+      mesasApi.list.mockResolvedValue([mesa('m1', '1', 'ocupada')])
+
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'ses-3', mesaId: 'm1' }) })
+
+      expect(within(tile('1')).getByText('1 cliente')).toBeInTheDocument()
+      expect(kpi('Ocupadas')).toBe('1')
+    })
+
+    it('al volver de un corte vuelve a pedir las mesas, y una que se liberó deja de sumar', async () => {
+      await abrirConMesas([OCUPADA])
+      await within(tile('2')).findByText('3 clientes')
+      recibir('connect')
+      expect(mesasApi.list).toHaveBeenCalledTimes(1)
+      mesasApi.list.mockResolvedValue([mesa('m2', '2', 'libre')])
+
+      await act(async () => { socket.handlers.get('connect')!() })
+
+      expect(mesasApi.list).toHaveBeenCalledTimes(2)
+      expect(within(tile('2')).getByText('Libre')).toBeInTheDocument()
+      expect(kpi('Acumulado total')).toBe('$0')
+    })
+
+    it('si volver a pedirlas falla, queda lo que se veía', async () => {
+      await abrirConMesas()
+      mesasApi.list.mockRejectedValue(new Error('caído'))
+
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'x', mesaId: 'y' }) })
+
+      expect(tile('2')).toBeInTheDocument()
+      expect(screen.queryByText('caído')).not.toBeInTheDocument()
+    })
+
+    it('si dos lecturas se cruzan queda la más nueva, llegue cuando llegue', async () => {
+      await abrirConMesas([mesa('m1', '1'), mesa('m2', '2')])
+      let llegarLaPrimera!: (m: MesaConQr[]) => void
+      mesasApi.list
+        .mockReturnValueOnce(new Promise<MesaConQr[]>((resolver) => { llegarLaPrimera = resolver }))
+        .mockResolvedValueOnce([mesa('m1', '1', 'ocupada'), mesa('m2', '2', 'ocupada')])
+
+      recibir('sesion:abierta', { sesionId: 'ses-1', mesaId: 'm1' })
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'ses-2', mesaId: 'm2' }) })
+      await act(async () => { llegarLaPrimera([mesa('m1', '1', 'ocupada'), mesa('m2', '2')]) })
+
+      expect(kpi('Ocupadas')).toBe('2')
+    })
+
+    it('un llamado atendido por un mozo deja de contarse', async () => {
+      await abrirConMesas()
+      await within(tile('3')).findByText('Llamado al mozo')
+      sesionesApi.mesaActiva.mockImplementation((id: string) => Promise.resolve(sesion(id === 'm2' ? 'ses-2' : 'ses-3')))
+
+      await act(async () => { socket.handlers.get('waiter:attended')!({ llamadoId: 'll-1', sesionId: 'ses-3' }) })
+
+      expect(kpi('Llamados activos')).toBe('0')
+    })
+
+    it('con ?mesaId, volver a la grilla no se deshace cuando se vuelven a pedir las mesas', async () => {
+      await abrirConMesas([LIBRE, OCUPADA], '/admin/mesas?mesaId=m1')
+      fireEvent.click(await screen.findByRole('button', { name: '← Volver' }))
+
+      await act(async () => { socket.handlers.get('sesion:abierta')!({ sesionId: 'x', mesaId: 'y' }) })
+
+      expect(screen.getByText('Total mesas')).toBeInTheDocument()
+      expect(screen.queryByText('Pedidos de la sesión')).not.toBeInTheDocument()
     })
   })
 

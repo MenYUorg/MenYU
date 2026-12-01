@@ -6,6 +6,7 @@ import { restaurarPantalla, simularPantalla } from '../../test/pantalla'
 import { perfilDeOwner, reiniciarSesionDePrueba, sesionDePrueba } from '../../test/authClient'
 
 let rolActual: 'OWNER' | 'GERENTE' | null = 'OWNER'
+let contextoCargado = true
 
 vi.mock('@menyu/auth-client', async () => (await import('../../test/authClient')).moduloSimulado())
 
@@ -21,6 +22,7 @@ vi.mock('../../store/contextStore', async (importOriginal) => ({
     selectedRestauranteId: 'rest-1',
     setRestaurante: vi.fn(),
     loadContext: cargarContexto,
+    cargado: contextoCargado,
   }),
   useRolActual: () => rolActual,
 }))
@@ -53,6 +55,7 @@ describe('AdminLayout', () => {
   beforeEach(() => {
     localStorage.clear()
     rolActual = 'OWNER'
+    contextoCargado = true
     reiniciarSesionDePrueba()
     sesionDePrueba.perfil = perfilDeOwner()
     cargarContexto.mockReset()
@@ -60,6 +63,19 @@ describe('AdminLayout', () => {
   })
 
   afterEach(restaurarPantalla)
+
+  // B-58: la pantalla se dibuja recién cuando se sabe qué restaurante es
+  it('mientras se carga el contexto muestra "Cargando…" en lugar de la pantalla, con el menú puesto', () => {
+    simularPantalla(ESCRITORIO)
+    contextoCargado = false
+
+    renderLayout()
+
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando…')
+    expect(screen.queryByText('Contenido del menú')).not.toBeInTheDocument()
+    expect(screen.getByRole('navigation')).toBeInTheDocument()
+    expect(cargarContexto).toHaveBeenCalled()
+  })
 
   describe('en celular', () => {
     it('muestra el menú cerrado y un botón para abrirlo', () => {
