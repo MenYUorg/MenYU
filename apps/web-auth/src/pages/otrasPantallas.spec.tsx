@@ -56,6 +56,15 @@ describe('ElegirPage', () => {
     expect(screen.queryByRole('button', { name: /Restaurante/ })).not.toBeInTheDocument()
   })
 
+  it('si la sesión no se puede leer, no muestra la lista: lo dice y ofrece volver a ingresar', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    cliente.actual!.auth.getSession.mockRejectedValue(new Error('cookie ilegible'))
+    renderizar('/elegir', <ElegirPage />, { opciones: opcionesDeIngreso(PERFIL_MOZO), usuario: 'uid-1' })
+
+    expect(await screen.findByRole('button', { name: 'Volver a ingresar' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Restaurante/ })).not.toBeInTheDocument()
+  })
+
   it('con la sesión de otra cuenta no muestra la lista anterior: pide la suya', async () => {
     vi.mocked(obtenerPerfil).mockResolvedValue({ tipo: 'error' })
     renderizar('/elegir', <ElegirPage />, { opciones: opcionesDeIngreso(PERFIL_MOZO), usuario: 'uid-de-otra' })

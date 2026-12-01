@@ -22,10 +22,13 @@ export function ElegirPage() {
   const [usuario, setUsuario] = useState<string | null>()
   useEffect(() => {
     let montado = true
-    clienteAuth()
+    // Una sesión que no se puede leer cuenta como no tenerla: continuar() explica qué pasó o manda a ingresar
+    void clienteAuth()
       .auth.getSession()
-      .then(({ data }) => data.session?.user.id ?? null)
-      .catch(() => null)
+      .then(
+        ({ data }) => data.session?.user.id ?? null,
+        () => null,
+      )
       .then((id) => {
         if (montado) setUsuario(id)
       })
