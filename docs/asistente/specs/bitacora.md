@@ -1323,3 +1323,18 @@ Verificó, con **0 llamadas reales al modelo**: el 403 del flag con curl en 12 c
 4. **Cargar las `ASISTENTE_*` y la key en Railway de producción** cuando toque (la key `menyu-prod` ya existe).
 5. **Prender el flag del restaurante del piloto** desde web-admin (ahora, con una cuenta OWNER).
 6. Limpieza opcional de la base local: los comensales "Revisor*" y el `llamado_mozo` pendiente que dejaron las revisiones.
+
+---
+
+## Revisión de bugs, tanda 5 (2026-12-01)
+
+Detección en `docs/calidad/revision-bugs/09-asistente.md` y correcciones en `10-correcciones-tanda-5.md`. Lo que cambia respecto de lo que dicen las entradas de arriba:
+
+- **Límites (Fase 5):** además del tope global hay uno diario **por restaurante** (`ASISTENTE_MAX_PREGUNTAS_DIA_RESTAURANTE=100`) y uno diario **por IP** sin token (`ASISTENTE_MAX_PREGUNTAS_DIA_IP=30`, en el mismo storage en memoria del throttler). `RegistroAsistenteService.iniciar` ya no usa una transacción serializable: cuenta y registra bajo `pg_advisory_xact_lock`, así las preguntas simultáneas se esperan en lugar de chocar (20 a la vez daban 4 respuestas); si no consigue su turno en 2 segundos (`lock_timeout`, que Prisma trae como `P2010` con `meta.code` `55P03`) responde `no_disponible_momentaneamente` sin registrar nada. La limpieza de lo vencido corre al arrancar y cada hora.
+- **Desvío de la spec (B-108):** el intento que falla **antes del primer texto** (cupo agotado, error o tiempo vencido) se borra del registro y no cuenta para la mesa, el restaurante ni el tope global (el contador por IP, en memoria, sí). El que falla a mitad de la respuesta sí cuenta.
+- **El registro no es anónimo (B-94):** `sesionMesaId` lleva a quien abrió la mesa. Se borra la fila entera a los `ASISTENTE_RETENCION_DIAS` (90) y `/privacidad` dice que lo que se escribe va a Gemini.
+- **Contexto (B-93):** la descripción de cada plato entra cortada a 300 caracteres; si el contexto pasa de 60.000 caracteres queda un aviso en el log. `comoDato` normaliza NFKC y saca los caracteres de formato (B-107).
+- **Endpoint:** el token de una mesa cerrada da `403 sesion_invalida` (B-99); el historial tiene un tope de 12.000 caracteres además de los de cada turno (B-97); el tiempo máximo es `ASISTENTE_TIMEOUT_MS` y un corte por tiempo antes del primer texto responde `error_del_asistente` (B-96).
+- **Panel (web-admin):** las preguntas frecuentes tienen tope de 30 (el backend responde 409) y el formulario no pisa lo escrito mientras se guarda (B-98, B-104).
+- **Chat (web-cliente):** se cierra si el local apaga el asistente o si aparece la tarjeta de gracias (`MesaTerminadaContext`); un bloqueo "por hoy" o "del local" se levanta al reabrirlo; el límite por IP devuelve la pregunta al campo; si falla la descarga del chat con la hoja ya cerrada no se muestra nada (B-95, B-100 a B-103).
+- **Script de evaluación (B-110):** con el Gemini simulado se niega a guardar en `docs/asistente/evaluacion/`.

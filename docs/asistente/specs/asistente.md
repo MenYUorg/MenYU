@@ -88,7 +88,7 @@ Una fila por pregunta. Es a la vez log de evaluación y la fuente de los contado
 | --- | --- | --- |
 | `id`, `creadoEn` | | |
 | `restauranteId` | FK | |
-| `sesionMesaId` | FK `?` | Solo si vino con sesión de mesa. Identifica la mesa, no a una persona: el registro sigue siendo anónimo |
+| `sesionMesaId` | FK `?` | Solo si vino con sesión de mesa. Identifica la mesa, pero por la sesión se llega a quien la abrió (y, con cuenta de cliente, a su email): el registro **no es anónimo** (revisión de bugs, B-94). La fila entera, con la pregunta y la respuesta, se borra a los `ASISTENTE_RETENCION_DIAS` (90) |
 | `pregunta` | `String` | Solo el último mensaje del usuario, no el historial |
 | `respuesta` | `String?` | `null` hasta que termina el stream; queda `null` si falló |
 | `modelo` | `String` | |
@@ -101,11 +101,11 @@ Una fila por pregunta. Es a la vez log de evaluación y la fuente de los contado
 
 - **Ruta:** `POST /asistente/:restauranteId/mensajes` (ajustar al prefijo y las convenciones de rutas actuales).
 - **Body:** `{ mensajes: [{ rol: 'usuario' | 'asistente', contenido: string }] }` — el historial que guarda el frontend, el último es la pregunta. Si la Fase 6 adopta `useChat` del AI SDK, se usa el formato de mensajes del SDK; se decide en el plan mode de la Fase 4 y la Fase 6 lo sigue.
-- **Sesión de mesa:** el token de sesión de mesa viaja igual que en el resto de web-cliente y es **opcional**. Si viene: se valida y se exige que corresponda al `restauranteId` pedido (si no, 403); su `sesionMesaId` alimenta el límite por sesión y el registro. Si no viene: la pregunta entra por la vía "sin sesión" (límite por IP). **A verificar en plan mode (Fase 4):** cómo se valida hoy el token de mesa (según la spec de auth, hay verificaciones del JWT propio a mano en `orders`, `pedidos` y `waiter-calls`; reutilizar ese mecanismo o el guard que exista al momento, sin inventar uno nuevo) y en qué header/forma lo manda web-cliente.
+- **Sesión de mesa:** el token de sesión de mesa viaja igual que en el resto de web-cliente y es **opcional**. Si viene: se valida y se exige que corresponda al `restauranteId` pedido (si no, 403) y la mesa tiene que seguir abierta (B-99); su `sesionMesaId` alimenta el límite por sesión y el registro. Si no viene: la pregunta entra por la vía "sin sesión" (límite por IP). **A verificar en plan mode (Fase 4):** cómo se valida hoy el token de mesa (según la spec de auth, hay verificaciones del JWT propio a mano en `orders`, `pedidos` y `waiter-calls`; reutilizar ese mecanismo o el guard que exista al momento, sin inventar uno nuevo) y en qué header/forma lo manda web-cliente.
 - **Identificación del restaurante sin sesión:** el `restauranteId` del path, que web-cliente ya conoce al mostrar una carta desde discovery. Solo se valida que exista y tenga `asistenteHabilitado`.
 - **Validaciones (orden):** restaurante existe y habilitado (403 si no) → largo de la pregunta (400) → historial ≤ N mensajes (el backend **trunca** a los últimos N, no rechaza) → límites de uso (Fase 5).
 - **Respuesta:** stream SSE del AI SDK. Los errores previos al stream responden JSON con `{ codigo, mensaje }` y status (`400 pregunta_larga`, `403 asistente_deshabilitado` / `sesion_invalida`, `429` y `503` según la tabla de límites). Un error a mitad del stream usa el evento de error del protocolo del SDK.
-- **Registro:** la fila de `RegistroAsistente` se inserta **antes** de llamar al modelo (cuenta el intento para los límites aunque falle) y se actualiza con respuesta, tokens y duración al terminar.
+- **Registro:** la fila de `RegistroAsistente` se inserta **antes** de llamar al modelo (cuenta el intento para los límites, también si falla a mitad de la respuesta) y se actualiza con respuesta, tokens y duración al terminar. **Desvío respecto del diseño original (B-108):** si el proveedor falla antes del primer texto (cupo agotado, error, tiempo vencido), la fila se borra y el intento no cuenta para la mesa, el restaurante ni el tope global: durante una caída, "Reintentar" no gastaba las 20 de la mesa. (El contador por IP, en memoria, sí lo cuenta: no hay forma de devolverlo.) El conteo y el insert van bajo un bloqueo de Postgres (`pg_advisory_xact_lock`) que deja pasar de a un intento: así las preguntas simultáneas se esperan en lugar de chocar (B-92) y los topes son exactos. Quien no consigue su turno en 2 segundos (`lock_timeout`) recibe `no_disponible_momentaneamente` y no queda registrado: sin ese tope, los que esperaban dejaban sin conexiones al resto de la API.
 - **Parámetros del modelo:** `maxOutputTokens` acotado (`ASISTENTE_MAX_TOKENS_RESPUESTA`) y temperatura baja (≈0.3): respuestas cortas y fieles a los datos.
 
 ## Límites de uso
@@ -118,7 +118,8 @@ El tope global diario es la red de seguridad que de verdad acota el gasto; el re
 | Historial por request | Siempre | El backend trunca a los últimos N mensajes | `ASISTENTE_MAX_MENSAJES_HISTORIAL=10` |
 | Por conversación | Siempre | Lo aplica el **frontend** (constante, 20 preguntas): el backend no ve la conversación completa y no puede contarla. No es una defensa: las defensas reales son las capas de abajo | — |
 | Por sesión de mesa | Con token de mesa | `count` de `RegistroAsistente` por `sesionMesaId`. **No** por IP: el salón comparte el wifi | `ASISTENTE_MAX_PREGUNTAS_SESION=20` → `429 limite_sesion` |
-| Por IP | Sin token de mesa | `@nestjs/throttler` con config propia para esta ruta + `trust proxy` para leer la IP real detrás del proxy de Railway | `ASISTENTE_THROTTLE_LIMITE=10` cada `ASISTENTE_THROTTLE_TTL=900` s → `429 limite_ip` |
+| Por IP | Sin token de mesa | `@nestjs/throttler` con config propia para esta ruta + `trust proxy` para leer la IP real detrás del proxy de Railway | `ASISTENTE_THROTTLE_LIMITE=10` cada `ASISTENTE_THROTTLE_TTL=900` s, y `ASISTENTE_MAX_PREGUNTAS_DIA_IP=30` por día (B-91) → `429 limite_ip` |
+| Tope diario por restaurante | Siempre | `count` de `RegistroAsistente` por `restauranteId` desde el inicio del día UTC: un local con mucho uso no deja sin asistente a los demás (B-91) | `ASISTENTE_MAX_PREGUNTAS_DIA_RESTAURANTE=100` → `503 no_disponible_hoy` |
 | Tope global diario | Siempre | `count` de `RegistroAsistente` con `creadoEn` ≥ inicio del día **UTC** (simplicidad; el tope es presupuestario, no de UX). En Postgres, nunca en memoria | `ASISTENTE_MAX_PREGUNTAS_DIA=300` → `503 no_disponible_hoy`, el frontend muestra "el asistente no está disponible por hoy" |
 | Tope de salida | Siempre | `maxOutputTokens` en la llamada | `ASISTENTE_MAX_TOKENS_RESPUESTA=500` |
 | Tope mensual del proveedor | Siempre | En Google (Fase 0) | — |
@@ -414,7 +415,7 @@ Reglas:
 - Los textos del dueño entran al prompt **delimitados y declarados como datos**; nunca concatenados con las instrucciones.
 - El injection del usuario queda acotado por diseño: el asistente no ejecuta acciones ni ve datos de otros restaurantes. Igual se prueba (revisor de la Fase 4 y set de la Fase 7).
 - La API key del proveedor vive solo en el backend; no se loguea ni llega al cliente.
-- El registro es anónimo: `sesionMesaId` identifica una mesa, no una persona. No se guarda IP en `RegistroAsistente`.
+- El registro **no es anónimo**: `sesionMesaId` lleva a la sesión de la mesa y de ahí a quien la abrió. No se guarda IP en `RegistroAsistente`. La pregunta y la respuesta (que suelen traer datos de salud) se borran a los 90 días, y `/privacidad` dice que van a Gemini (B-94).
 - El token de mesa, si viene, tiene que corresponder al restaurante pedido; si no, 403.
 - `trust proxy` configurado para el proxy de Railway, nunca "confiar en cualquier `X-Forwarded-For`".
 
