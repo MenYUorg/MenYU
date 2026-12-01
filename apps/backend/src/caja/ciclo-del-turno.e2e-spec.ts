@@ -227,7 +227,7 @@ describe('Ciclo de un turno con dos cajas contra Postgres (e2e, #361)', () => {
       transferencia: ['0.00', '0.00', '0.00'],
     })
     expect(res.body.avisos.mesasAbiertas).toEqual([
-      { mesaId: mesas.m6.mesa.id, mesaNumero: mesas.m6.mesa.numero, iniciadaEn: '2026-11-21T12:00:00.000Z' },
+      { mesaId: mesas.m6.mesa.id, mesaNumero: mesas.m6.mesa.numero, iniciadaEn: '2026-11-21T12:00:00.000Z', mercadoPagoPendiente: false },
     ])
   })
 
