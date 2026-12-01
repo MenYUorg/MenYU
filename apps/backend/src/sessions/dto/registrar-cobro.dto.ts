@@ -1,4 +1,4 @@
-import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator'
+import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator'
 import { MAX_MONTO } from '../../caja/dto/abrir-turno.dto'
 import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
@@ -14,10 +14,7 @@ export class RegistrarCobroDto {
 
   @IsOptional()
   @IsString()
-  cobradoPorNombre?: string
-
-  @IsOptional()
-  @IsString()
+  @MaxLength(100)
   referenciaExterna?: string
 
   // Confirmación explícita de que se cancelan los pagos pendientes de

@@ -6,7 +6,6 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  IsUrl,
   Min,
 } from 'class-validator'
 import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
@@ -46,9 +45,4 @@ export class CreateItemDto {
   @IsOptional()
   @IsBoolean()
   disponible?: boolean
-
-  @ApiPropertyOptional({ example: 'https://storage.example.com/imagen.jpg' })
-  @IsOptional()
-  @IsUrl()
-  imagenUrl?: string
 }
