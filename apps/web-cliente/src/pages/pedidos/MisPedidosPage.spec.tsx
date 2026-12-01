@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { PedidoCliente } from '../../hooks/usePedidosCliente'
+import { C as TEMA } from '../../theme'
+import { TEXTO_DEL_ESTADO } from '../../utils/estadoDelPedido'
 import { MisPedidosPage } from './MisPedidosPage'
 import { axe } from '../../test/axe'
 
@@ -66,6 +68,114 @@ describe('MisPedidosPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
     expect(recargar).toHaveBeenCalled()
     vi.unstubAllGlobals()
+  })
+
+  // B-18: lo que se cobra es la cantidad que dejó el mozo, y la pantalla la dice. Un plato modificado muestra la cantidad vieja
+  // tachada y en gris, la nueva en negrita y el distintivo "Modificado"; uno cancelado, toda la línea tachada y en gris con el
+  // distintivo "Cancelado", que es el MISMO de los estados del pedido.
+  describe('un pedido que el mozo editó', () => {
+    const editado = (cantidadEditada: number | null): PedidoCliente => ({
+      id: 'ped-ed',
+      sesionId: 'ses-1',
+      estado: 'en_preparacion',
+      createdAt: '2026-10-18T20:00:00',
+      items: [
+        { id: 'a', cantidad: 3, cantidadEditada, item: { nombre: 'Milanesa' } },
+        { id: 'b', cantidad: 1, item: { nombre: 'Agua' } },
+      ],
+    })
+    const tarjeta = () => codigoDe('ped-ed').parentElement!.parentElement!
+
+    describe('un plato modificado (de 3 a 1)', () => {
+      beforeEach(() => {
+        estado.pedidos = [editado(1)]
+        abrir()
+      })
+
+      it('la cantidad vieja va tachada y en gris', () => {
+        const vieja = screen.getByText('3×')
+
+        expect(vieja.tagName).toBe('S')
+        expect(vieja).toHaveStyle({ textDecoration: 'line-through', color: TEMA.gray })
+      })
+
+      it('la nueva va en negrita, con el nombre del plato al lado', () => {
+        const nueva = screen.getByText('1×', { selector: 'strong' })
+
+        expect(nueva).toBeInTheDocument()
+        expect(nueva.parentElement).toHaveTextContent('Milanesa')
+      })
+
+      it('lleva el distintivo "Modificado" en un tono ámbar', () => {
+        const distintivo = screen.getByText('Modificado')
+
+        expect(distintivo).toHaveStyle({ background: TEMA.amberSoft, color: TEMA.amberText })
+      })
+
+      it('el lector dice qué cambió: "antes 3, ahora 1× Milanesa" (la cantidad tachada no se lee suelta)', () => {
+        expect(screen.getByText('3×')).toHaveAttribute('aria-hidden', 'true')
+        expect(tarjeta()).toHaveTextContent('antes 3, ahora')
+      })
+
+      it('un plato que no cambió, en el mismo pedido, se ve como siempre: sin tachar y sin distintivo', () => {
+        const agua = screen.getByText('1× Agua')
+
+        expect(agua.closest('s')).toBeNull()
+        expect(agua.parentElement).not.toHaveTextContent('Modificado')
+      })
+
+      it('no tiene violaciones de accesibilidad (axe)', async () => {
+        expect(await axe(document.body)).toHaveNoViolations()
+      })
+    })
+
+    describe('un plato cancelado (eran 3)', () => {
+      beforeEach(() => {
+        estado.pedidos = [editado(0)]
+        abrir()
+      })
+
+      it('toda la línea va tachada y en gris, con la cantidad que se había pedido', () => {
+        const linea = screen.getByText('3× Milanesa')
+
+        expect(linea.tagName).toBe('S')
+        expect(linea).toHaveStyle({ textDecoration: 'line-through', color: TEMA.gray })
+      })
+
+      it('lleva el distintivo "Cancelado", el MISMO componente que el de los estados del pedido', () => {
+        const delPlato = screen.getByText('Cancelado')
+        const delEstado = screen.getByText(TEXTO_DEL_ESTADO.en_preparacion)
+
+        // Mismo componente = mismo aspecto, hasta el último estilo
+        expect(delPlato.tagName).toBe(delEstado.tagName)
+        expect(delPlato.style.cssText).toBe(delEstado.style.cssText)
+      })
+
+      it('no tiene violaciones de accesibilidad (axe)', async () => {
+        expect(await axe(document.body)).toHaveNoViolations()
+      })
+    })
+
+    it('el distintivo de "Modificado" es el mismo componente con otro tono: el resto del estilo no cambia', () => {
+      estado.pedidos = [editado(1)]
+      abrir()
+      const modificado = screen.getByText('Modificado')
+      const delEstado = screen.getByText(TEXTO_DEL_ESTADO.en_preparacion)
+
+      expect(modificado).toHaveStyle({ fontSize: '11px', fontWeight: '600', borderRadius: '20px', padding: '3px 10px' })
+      expect(modificado.style.fontFamily).toBe(delEstado.style.fontFamily)
+    })
+
+    it('un pedido sin editar no cambia: el resumen de una línea, sin tachados ni distintivos', () => {
+      estado.pedidos = [editado(null)]
+
+      abrir()
+
+      expect(screen.getByText('3× Milanesa · 1× Agua')).toBeInTheDocument()
+      expect(screen.getByText('3× Milanesa · 1× Agua')).toHaveStyle({ whiteSpace: 'nowrap' })
+      expect(screen.queryByText('Modificado')).not.toBeInTheDocument()
+      expect(screen.queryByText('Cancelado')).not.toBeInTheDocument()
+    })
   })
 
   it('sin pedidos invita a ver el menú', () => {

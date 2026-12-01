@@ -7,7 +7,13 @@ export interface OpcionesLimiteIntentos {
   ventanaMs: number
   /** Cuánto dura el bloqueo una vez alcanzado maxFallos. */
   bloqueoMs: number
+  /** Cuántas claves se recuerdan a la vez; al llegar, una nueva desplaza a la más vieja. Por defecto, 10.000. */
+  maxClaves?: number
+  /** Cómo empieza el mensaje del 429. Por defecto, "Demasiados intentos fallidos". */
+  motivo?: string
 }
+
+const MAX_CLAVES = 10_000
 
 interface Registro {
   fallos: number
@@ -16,10 +22,11 @@ interface Registro {
 }
 
 /**
- * Cuenta intentos fallidos por clave (un restaurante, una mesa) y bloquea con 429 al llegar al máximo.
+ * Cuenta intentos por clave (los fallidos de un restaurante o una mesa, las aperturas de una IP) y bloquea con 429 al llegar al
+ * máximo.
  *
- * Solo cuenta fallos: un acierto no reinicia el contador (si no, quien conoce un valor válido podría
- * intercalarlo para seguir probando). Las entradas vencidas se purgan en cada fallo.
+ * Un acierto no reinicia el contador (si no, quien conoce un valor válido podría intercalarlo para seguir probando). Las
+ * entradas vencidas se purgan en cada registro, y hay un tope de claves: sin él, quien inventa claves llena la memoria (B-43).
  *
  * Limitación: el contador vive en memoria del proceso. Con varias instancias del backend cada una
  * cuenta por separado (el límite efectivo se multiplica por la cantidad de réplicas) y un reinicio
@@ -37,7 +44,7 @@ export class LimiteIntentos {
     if (bloqueadoHasta && ahora < bloqueadoHasta) {
       const minutos = Math.ceil((bloqueadoHasta - ahora) / 60_000)
       throw new HttpException(
-        `Demasiados intentos fallidos. Probá de nuevo en ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`,
+        `${this.opciones.motivo ?? 'Demasiados intentos fallidos'}. Probá de nuevo en ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`,
         HttpStatus.TOO_MANY_REQUESTS,
       )
     }
@@ -49,7 +56,21 @@ export class LimiteIntentos {
     const registro = this.registros.get(clave) ?? { fallos: 0, desde: ahora, bloqueadoHasta: null }
     registro.fallos += 1
     if (registro.fallos >= this.opciones.maxFallos) registro.bloqueadoHasta = ahora + this.opciones.bloqueoMs
+    if (!this.registros.has(clave)) this.hacerLugar(ahora)
     this.registros.set(clave, registro)
+  }
+
+  /** Con el tope alcanzado, olvida la clave más vieja sin bloqueo vigente; si todas están bloqueadas, la más vieja. */
+  private hacerLugar(ahora: number): void {
+    if (this.registros.size < (this.opciones.maxClaves ?? MAX_CLAVES)) return
+    for (const [clave, { bloqueadoHasta }] of this.registros) {
+      if (bloqueadoHasta === null || ahora >= bloqueadoHasta) {
+        this.registros.delete(clave)
+        return
+      }
+    }
+    const [masVieja] = this.registros.keys()
+    this.registros.delete(masVieja)
   }
 
   /** Cantidad de claves con fallos registrados (para tests y monitoreo). */

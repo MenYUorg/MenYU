@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { IsNumber, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator'
 import { MAX_MONTO } from '../../caja/dto/abrir-turno.dto'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 export class ConfirmarEfectivoDto {
   @ApiProperty({ example: 'uuid-del-pago' })
@@ -22,7 +23,8 @@ export class ConfirmarEfectivoDto {
   /** Aparte del monto: no cambia el total de la sesión (#358). */
   @ApiPropertyOptional({ example: 500, minimum: 0, maximum: MAX_MONTO, nullable: true, description: 'Hasta 2 decimales; null cuenta como 0' })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   @Max(MAX_MONTO)
   propina?: number | null

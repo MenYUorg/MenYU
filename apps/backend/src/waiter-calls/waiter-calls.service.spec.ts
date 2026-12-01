@@ -21,13 +21,13 @@ const mesaDe = (restaurante: { activo?: boolean; marca?: { activo: boolean } } =
 
 describe('WaiterCallsService', () => {
   let prisma: PrismaMock
-  let gateway: { emitMozoCalled: jest.Mock }
+  let gateway: { emitMozoCalled: jest.Mock; emitLlamadoAtendido: jest.Mock }
   let acceso: AccesoService
   let service: WaiterCallsService
 
   beforeEach(() => {
     prisma = crearPrismaMock()
-    gateway = { emitMozoCalled: jest.fn() }
+    gateway = { emitMozoCalled: jest.fn(), emitLlamadoAtendido: jest.fn() }
     acceso = accesoDeTest()
     service = new WaiterCallsService(comoPrisma(prisma), jwt, gateway as unknown as MenyuGateway, acceso)
   })
@@ -110,6 +110,54 @@ describe('WaiterCallsService', () => {
       // Assert
       expect(prisma.llamadoMozo.create).toHaveBeenCalledWith({ data: { sesionId: 'sesion-1', motivo: 'general' } })
       expect(gateway.emitMozoCalled.mock.calls[0][1].motivo).toBe('general')
+    })
+
+    // B-31 de docs/calidad/revision-bugs: cada llamado creaba una fila y avisaba a todo el salón, sin límite: una sola mesa
+    // podía llenar el panel de tarjetas.
+    describe('con un llamado igual todavía pendiente (B-31)', () => {
+      beforeEach(() => {
+        prisma.sesionMesa.findUnique.mockResolvedValue({ id: 'sesion-1', estado: 'activa', mesa: mesaDe() })
+        prisma.llamadoMozo.findFirst.mockResolvedValue({ id: 'llamado-pendiente' })
+      })
+
+      it('responde bien, no crea otro y no vuelve a avisar', async () => {
+        await expect(service.llamar({ sesionId: 'sesion-1' }, bearer(SESION_CLIENTE))).resolves.toEqual({ ok: true })
+
+        expect(prisma.llamadoMozo.create).not.toHaveBeenCalled()
+        expect(gateway.emitMozoCalled).not.toHaveBeenCalled()
+      })
+
+      it('mira los pendientes de esa sesión con el mismo motivo', async () => {
+        await service.llamar({ sesionId: 'sesion-1', motivo: 'general' }, bearer(SESION_CLIENTE))
+
+        expect(prisma.llamadoMozo.findFirst).toHaveBeenCalledWith({
+          where: { sesionId: 'sesion-1', motivo: 'general', estado: 'pendiente' },
+          select: { id: true },
+        })
+      })
+    })
+
+    it('bloquea la sesión antes de mirar los pendientes: dos toques a la vez van de a uno', async () => {
+      prisma.sesionMesa.findUnique.mockResolvedValue({ id: 'sesion-1', estado: 'activa', mesa: mesaDe() })
+      prisma.llamadoMozo.create.mockResolvedValue({ id: 'llamado-1', motivo: 'general' })
+
+      await service.llamar({ sesionId: 'sesion-1' }, bearer(SESION_CLIENTE))
+
+      const [consulta, ...valores] = prisma.$queryRaw.mock.calls[0]
+      expect(consulta.join('?')).toMatch(/FROM "sesion_mesa" WHERE id = \? FOR NO KEY UPDATE/)
+      expect(valores).toEqual(['sesion-1'])
+      expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.llamadoMozo.findFirst.mock.invocationCallOrder[0])
+    })
+
+    it('si el pendiente ya se atendió, un llamado nuevo sí se crea y avisa', async () => {
+      prisma.sesionMesa.findUnique.mockResolvedValue({ id: 'sesion-1', estado: 'activa', mesa: mesaDe() })
+      prisma.llamadoMozo.findFirst.mockResolvedValue(null)
+      prisma.llamadoMozo.create.mockResolvedValue({ id: 'llamado-2', motivo: 'general' })
+
+      await service.llamar({ sesionId: 'sesion-1' }, bearer(SESION_CLIENTE))
+
+      expect(prisma.llamadoMozo.create).toHaveBeenCalledTimes(1)
+      expect(gateway.emitMozoCalled).toHaveBeenCalledTimes(1)
     })
 
     it.each([
@@ -195,7 +243,7 @@ describe('WaiterCallsService', () => {
   })
 
   describe('atender (JEFE_SALON o MOZO del restaurante del llamado, con su Mozo activo)', () => {
-    const llamadoEn = (restauranteId: string, estado = 'pendiente') => ({ estado, sesion: { mesa: { restauranteId } } })
+    const llamadoEn = (restauranteId: string, estado = 'pendiente') => ({ estado, sesionId: 'sesion-1', sesion: { mesa: { restauranteId } } })
 
     it.each([
       ['el MOZO', CUENTAS.MOZO, MOZOS.DEL_MOZO.id],
@@ -210,6 +258,8 @@ describe('WaiterCallsService', () => {
 
       // Assert
       expect(llamado).toEqual({ id: 'llamado-1', estado: 'atendido', mozoId })
+      // B-32: los demás mozos sacan la tarjeta de sus paneles
+      expect(gateway.emitLlamadoAtendido).toHaveBeenCalledWith(MUNDO.REST_1, { llamadoId: 'llamado-1', sesionId: 'sesion-1' })
       expect(prisma.llamadoMozo.updateMany).toHaveBeenCalledWith({
         where: { id: 'llamado-1', estado: 'pendiente' },
         data: { estado: 'atendido', mozoId },
@@ -223,6 +273,7 @@ describe('WaiterCallsService', () => {
 
       // Act + Assert
       await expect(service.atender('llamado-1', CUENTAS.MOZO)).rejects.toThrow(new BadRequestException('Este llamado ya fue atendido'))
+      expect(gateway.emitLlamadoAtendido).not.toHaveBeenCalled()
     })
 
     it.each([

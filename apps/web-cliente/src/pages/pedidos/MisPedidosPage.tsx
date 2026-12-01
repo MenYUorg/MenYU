@@ -2,10 +2,17 @@ import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { EncabezadoPantalla, MarcoPantalla } from '../../components/PantallaComensal'
 import { estadoCargando, estadoError, estadoVacio } from '../../components/estadosPantalla'
+import { DistintivoDelPedido } from '../../components/DistintivoDelPedido'
 import { usePedidosCliente } from '../../hooks/usePedidosCliente'
 import type { PedidoCliente } from '../../hooks/usePedidosCliente'
 import { C as TEMA } from '../../theme'
-import { TEXTO_DEL_ESTADO } from '../../utils/estadoDelPedido'
+import {
+  cantidadVigente,
+  hayLineasEditadas,
+  TEXTO_DE_LA_LINEA_MODIFICADA,
+  TEXTO_DEL_ESTADO,
+  tipoDeLaLinea,
+} from '../../utils/estadoDelPedido'
 
 const C = {
   orange:     TEMA.orange,
@@ -16,10 +23,6 @@ const C = {
   gray:       TEMA.gray,
   border:     TEMA.border,
 }
-
-// El estado se distingue por el texto, no por el color: todos los distintivos son iguales (decisión 2 del plan de accesibilidad).
-const BADGE_FONDO = TEMA.orangeSoft
-const BADGE_TEXTO = TEMA.orangeText
 
 const PROGRESS: Record<PedidoCliente['estado'], number | null> = {
   pendiente:      25,
@@ -37,6 +40,53 @@ const PROGRESS_COLOR: Record<PedidoCliente['estado'], string> = {
   anulado:        'transparent',
 }
 
+// Lo tachado va en gris: la cantidad que ya no vale, o el plato cancelado entero.
+const TACHADO = { textDecoration: 'line-through', color: C.gray } as const
+
+const FILA_DEL_PLATO = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } as const
+
+type LineaDelPedido = PedidoCliente['items'][number]
+
+/**
+ * Una línea de un pedido que el mozo editó (lo que se cobra es la cantidad que dejó). Un plato modificado muestra la cantidad vieja
+ * tachada y en gris, la nueva en negrita y el distintivo "Modificado"; uno cancelado, toda la línea tachada y en gris con el
+ * distintivo "Cancelado", el mismo de los estados del pedido. Lo que no cambió se ve como siempre. El significado está en el texto
+ * (el distintivo y lo que lee el lector), no solo en el tachado ni en el color.
+ */
+function LineaDelPedido({ linea }: { linea: LineaDelPedido }) {
+  const nombre = linea.item.nombre
+  const tipo = tipoDeLaLinea(linea)
+
+  if (tipo === 'cancelada') {
+    return (
+      <li style={FILA_DEL_PLATO}>
+        <s style={TACHADO}>{linea.cantidad}× {nombre}</s>
+        <DistintivoDelPedido>{TEXTO_DEL_ESTADO.anulado}</DistintivoDelPedido>
+      </li>
+    )
+  }
+
+  if (tipo === 'modificada') {
+    return (
+      <li style={FILA_DEL_PLATO}>
+        <span>
+          {/* El lector no dice la cantidad tachada suelta ("3 por 1 por…"): dice qué cambió. */}
+          <s aria-hidden="true" style={TACHADO}>{linea.cantidad}×</s>{' '}
+          <span className="sr-only">antes {linea.cantidad}, ahora </span>
+          <strong style={{ color: C.text }}>{cantidadVigente(linea)}×</strong> {nombre}
+        </span>
+        <DistintivoDelPedido tono="aviso">{TEXTO_DE_LA_LINEA_MODIFICADA}</DistintivoDelPedido>
+      </li>
+    )
+  }
+
+  return (
+    <li style={FILA_DEL_PLATO}>
+      <span>{linea.cantidad}× {nombre}</span>
+    </li>
+  )
+}
+
 function PedidoCard({ pedido }: { pedido: PedidoCliente }) {
   const progress = PROGRESS[pedido.estado]
   const progColor = PROGRESS_COLOR[pedido.estado]
@@ -46,9 +96,9 @@ function PedidoCard({ pedido }: { pedido: PedidoCliente }) {
     minute: '2-digit',
   })
 
-  const resumen = pedido.items
-    .map((i) => `${i.cantidad}× ${i.item.nombre}`)
-    .join(' · ')
+  // Un pedido que el mozo no tocó se resume en una línea, como siempre; uno editado muestra cada plato en la suya.
+  const editado = hayLineasEditadas(pedido.items)
+  const resumen = pedido.items.map((i) => `${i.cantidad}× ${i.item.nombre}`).join(' · ')
 
   return (
     <div style={{
@@ -70,17 +120,7 @@ function PedidoCard({ pedido }: { pedido: PedidoCliente }) {
           <span aria-hidden="true">#</span>
           {pedido.id.slice(0, 6).toUpperCase()}
         </span>
-        <span style={{
-          background:   BADGE_FONDO,
-          color:        BADGE_TEXTO,
-          fontFamily:   'Inter, sans-serif',
-          fontWeight:   600,
-          fontSize:     11,
-          padding:      '3px 10px',
-          borderRadius: 20,
-        }}>
-          {TEXTO_DEL_ESTADO[pedido.estado]}
-        </span>
+        <DistintivoDelPedido>{TEXTO_DEL_ESTADO[pedido.estado]}</DistintivoDelPedido>
       </div>
 
       {/* Hora de envío */}
@@ -93,18 +133,34 @@ function PedidoCard({ pedido }: { pedido: PedidoCliente }) {
         Enviado a las {hora}
       </p>
 
-      {/* Ítems resumidos */}
-      <p style={{
-        fontFamily:   'Inter, sans-serif',
-        fontSize:     12,
-        color:        C.gray,
-        margin:       '0 0 10px',
-        overflow:     'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace:   'nowrap',
-      }}>
-        {resumen}
-      </p>
+      {/* Ítems: resumidos en una línea, o uno por línea si el mozo editó el pedido */}
+      {editado ? (
+        <ul style={{
+          fontFamily:    'Inter, sans-serif',
+          fontSize:      12,
+          color:         C.gray,
+          listStyle:     'none',
+          margin:        '0 0 10px',
+          padding:       0,
+          display:       'flex',
+          flexDirection: 'column',
+          gap:           4,
+        }}>
+          {pedido.items.map((linea) => <LineaDelPedido key={linea.id} linea={linea} />)}
+        </ul>
+      ) : (
+        <p style={{
+          fontFamily:   'Inter, sans-serif',
+          fontSize:     12,
+          color:        C.gray,
+          margin:       '0 0 10px',
+          overflow:     'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace:   'nowrap',
+        }}>
+          {resumen}
+        </p>
+      )}
 
       {/* Barra de progreso: decorativa, el estado ya lo dice el distintivo de arriba. */}
       {progress !== null && (

@@ -1,6 +1,6 @@
 import type { MembresiaPerfil, PerfilUsuario, Rol } from '@menyu/types'
 import { describe, expect, it } from 'vitest'
-import { decidirDestino, destinoDelCliente, urlsDeApps, vaAWebCliente } from './destinos'
+import { decidirDestino, destinoDelCliente, urlsDeApps, vaAWebCliente, urlDeOpcion } from './destinos'
 
 const marca = { id: 'marca-1', nombre: 'Marca', restaurantes: [{ id: 'rest-1', nombre: 'Restaurante' }] }
 const restaurante = { id: 'rest-1', nombre: 'Restaurante', marcaId: 'marca-1', marca: { id: 'marca-1', nombre: 'Marca' } }
@@ -71,8 +71,16 @@ describe('decidirDestino', () => {
     expect(decidirDestino(perfil([membresia(rol)]), null, urls)).toEqual({ tipo: 'ir', url })
   })
 
-  it('ROOT sin membresías va a web-admin', () => {
-    expect(decidirDestino(perfil([], true), null, urls)).toEqual({ tipo: 'ir', url: 'https://admin.menyu-app.com/admin' })
+  it('ROOT sin membresías va a su consola', () => {
+    expect(decidirDestino(perfil([], true), null, urls)).toEqual({ tipo: 'ir', url: 'https://admin.menyu-app.com/root' })
+  })
+
+  // B-48: la opción ROOT iba a /admin, y a quien además tiene un local web-admin lo mandaba a su panel: no llegaba nunca
+  it('en el selector, la opción ROOT lleva a la consola aunque tenga un local', () => {
+    const destino = decidirDestino(perfil([membresia('OWNER')], true), null, urls)
+    const root = destino.tipo === 'elegir' ? destino.opciones.find((o) => o.rol === 'Root') : undefined
+
+    expect(root && urlDeOpcion(root, urls)).toBe('https://admin.menyu-app.com/root')
   })
 
   it('con más de un lugar muestra el selector', () => {

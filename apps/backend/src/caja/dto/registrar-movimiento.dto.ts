@@ -3,6 +3,7 @@ import { IsIn, IsNumber, IsUUID, Max, Min } from 'class-validator'
 import { TIPOS_MOVIMIENTO_CAJA, TipoMovimientoCaja } from '../../common/caja.constant'
 import { TextoObligatorio } from '../../common/texto-libre'
 import { MAX_MONTO } from './abrir-turno.dto'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 export const MAX_MOTIVO_MOVIMIENTO = 200
 
@@ -17,7 +18,8 @@ export class RegistrarMovimientoDto {
   tipo!: TipoMovimientoCaja
 
   @ApiProperty({ example: 1500, minimum: 0.01, maximum: MAX_MONTO, description: 'Mayor a 0, hasta 2 decimales' })
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0.01)
   @Max(MAX_MONTO)
   monto!: number

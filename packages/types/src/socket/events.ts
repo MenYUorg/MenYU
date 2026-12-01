@@ -6,6 +6,10 @@ export interface ServerToClientEvents {
   'order:updated': (pedido: Pedido) => void
   'waiter:called': (llamado: LlamadoMozo) => void
   'session:closed': (sesionId: string) => void
+  /** Otro mozo atendió un llamado: los paneles del salón sacan esa tarjeta. Va solo al salón. */
+  'waiter:attended': (data: { llamadoId: string; sesionId: string }) => void
+  /** Se abrió una mesa: las pantallas de mesas del salón la muestran ocupada. Va solo al salón. */
+  'sesion:abierta': (data: { sesionId: string; mesaId: string }) => void
 }
 
 export interface ClientToServerEvents {

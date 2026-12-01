@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { exigirSuSesion, verificarSesionDeMesa } from '../auth/guards/session-auth.guard'
@@ -11,8 +17,12 @@ import { CreatePedidoDto } from './dto/create-pedido.dto'
 import { UpdateEstadoPedidoDto } from './dto/update-estado-pedido.dto'
 import { EditPedidoDto } from './dto/edit-pedido.dto'
 import { precioVigente } from '../items/descuento.util'
+import { exigirModificacionesSinRepetir, extraDeLaModificacion } from '../common/modificaciones-de-pedido'
+import { sumarMontos } from '../common/montos'
 import { EDITOR_INCLUDE, EdicionConEditor, editorDe } from './editor-de-la-edicion'
 import { decidirListo, nadaPendiente } from './decidir-listo'
+
+const ESTADOS_DE_PEDIDO: readonly string[] = ['pendiente', 'en_preparacion', 'listo', 'entregado', 'anulado', 'cancelado']
 
 // El pedido con lo que muestran la cocina y el salón: la mesa, el nombre de cada plato y sus modificaciones.
 const PEDIDO_RICO_INCLUDE = {
@@ -58,6 +68,13 @@ export class PedidosService {
       if (sesion.estado !== 'activa') {
         throw new BadRequestException('La sesión no está activa')
       }
+      // La sesión se escribe (solo si sigue activa) antes del pedido: choca con el cierre de la mesa por un cobro, que
+      // reintenta con este pedido ya adentro. Sin esto el pedido podía entrar a una mesa recién cobrada, sin cobrar.
+      const { count: sesionTomada } = await tx.sesionMesa.updateMany({
+        where: { id: dto.sesionId, estado: 'activa' },
+        data: { estado: 'activa' },
+      })
+      if (sesionTomada === 0) throw new BadRequestException('La sesión no está activa')
 
       // b. Validar ítems y calcular precios
       const itemsData: Array<{
@@ -71,14 +88,16 @@ export class PedidosService {
       }> = []
 
       for (const itemDto of dto.items) {
+        // Solo lo disponible, como la carta pública: un plato dado de baja no se pide con un carrito viejo (B-13).
         const dbItem = await tx.itemMenu.findFirst({
-          where: { id: itemDto.itemId, restauranteId },
+          where: { id: itemDto.itemId, restauranteId, disponible: true },
         })
         if (!dbItem) {
           throw new NotFoundException(`Ítem ${itemDto.itemId} no encontrado en este restaurante`)
         }
 
-        let precioUnitario = precioVigente(dbItem) // con descuento si lo tiene; los extras, a precio normal
+        const extras: number[] = [] // lo que suma cada modificación; los extras, a precio normal
+        exigirModificacionesSinRepetir(itemDto.mods ?? [])
         const modsData: Array<{ itemIngredienteId: string; accion: string; cantidad: number }> = []
 
         for (const mod of itemDto.mods ?? []) {
@@ -102,11 +121,8 @@ export class PedidosService {
             )
           }
 
-          if (mod.accion === 'AGREGAR') {
-            precioUnitario += Number(itemIngrediente.precioExtra) * mod.cantidad
-          } else {
-            precioUnitario -= Number(itemIngrediente.precioExtra) * mod.cantidad
-          }
+          // Quitar no cambia el precio (antes lo restaba, sin tope de cantidad: B-08)
+          extras.push(extraDeLaModificacion(mod, itemIngrediente))
 
           modsData.push({
             itemIngredienteId: mod.itemIngredienteId,
@@ -114,6 +130,7 @@ export class PedidosService {
             cantidad: mod.cantidad,
           })
         }
+        const precioUnitario = sumarMontos([precioVigente(dbItem), ...extras])
 
         itemsData.push({
           itemId: itemDto.itemId,
@@ -183,6 +200,14 @@ export class PedidosService {
     const { restauranteId } = mesa
 
     const pedido = await this.prisma.$transaction(async (tx) => {
+      // La sesión se escribe (solo si sigue activa) antes del pedido: choca con el cierre de la mesa por un cobro, que
+      // reintenta con este pedido ya adentro. Sin esto el pedido podía entrar a una mesa recién cobrada, sin cobrar.
+      const { count: sesionTomada } = await tx.sesionMesa.updateMany({
+        where: { id: dto.sesionId, estado: 'activa' },
+        data: { estado: 'activa' },
+      })
+      if (sesionTomada === 0) throw new BadRequestException('La sesión no está activa')
+
       const itemsData: Array<{
         itemId: string
         clienteId: null
@@ -194,12 +219,14 @@ export class PedidosService {
       }> = []
 
       for (const itemDto of dto.items) {
+        // Solo lo disponible, como la carta pública: un plato dado de baja no se pide con un carrito viejo (B-13).
         const dbItem = await tx.itemMenu.findFirst({
-          where: { id: itemDto.itemId, restauranteId },
+          where: { id: itemDto.itemId, restauranteId, disponible: true },
         })
         if (!dbItem) throw new NotFoundException(`Ítem ${itemDto.itemId} no encontrado en este restaurante`)
 
-        let precioUnitario = precioVigente(dbItem) // con descuento si lo tiene; los extras, a precio normal
+        const extras: number[] = [] // lo que suma cada modificación; los extras, a precio normal
+        exigirModificacionesSinRepetir(itemDto.mods ?? [])
         const modsData: Array<{ itemIngredienteId: string; accion: string; cantidad: number }> = []
 
         for (const mod of itemDto.mods ?? []) {
@@ -214,11 +241,10 @@ export class PedidosService {
           if (mod.accion === 'QUITAR' && !itemIngrediente.esRemovible) {
             throw new BadRequestException(`El ingrediente ${mod.itemIngredienteId} no es removible`)
           }
-          if (mod.accion === 'AGREGAR') {
-            precioUnitario += Number(itemIngrediente.precioExtra) * mod.cantidad
-          }
+          extras.push(extraDeLaModificacion(mod, itemIngrediente))
           modsData.push({ itemIngredienteId: mod.itemIngredienteId, accion: mod.accion, cantidad: mod.cantidad })
         }
+        const precioUnitario = sumarMontos([precioVigente(dbItem), ...extras])
 
         itemsData.push({
           itemId: itemDto.itemId,
@@ -272,6 +298,11 @@ export class PedidosService {
 
   /** El rol en el restaurante lo exige la ruta (`@RequiereRolEn`). */
   async listarPorEstado(restauranteId: string, estado: string) {
+    // Sin `estado`, Prisma ignora el filtro y devolvía todos los pedidos históricos del restaurante (B-25). Todos los
+    // clientes lo mandan.
+    if (!ESTADOS_DE_PEDIDO.includes(estado)) {
+      throw new BadRequestException(`estado es requerido y tiene que ser uno de: ${ESTADOS_DE_PEDIDO.join(', ')}`)
+    }
     const pedidos = await this.prisma.pedido.findMany({
       where: { mesa: { restauranteId }, estado },
       include: {
@@ -334,12 +365,16 @@ export class PedidosService {
     // c. Pasar a listo es la marca de las comandas (o de todo el pedido): tiene su propia transacción
     if (dto.estado === 'listo') return this.marcarListo(pedido.id, pedido.mesa.restauranteId, dto.comandaId ?? null)
 
-    // d. Actualizar estado
-    const actualizado = await this.prisma.pedido.update({
-      where: { id },
+    // d. Actualizar estado, solo si el pedido sigue en el que se leyó: si otro lo cambió en el medio (la cocina lo pasa a
+    // preparación mientras el mozo lo anula, o dos clics a la vez), el cambio no lo pisa (B-15).
+    const { count } = await this.prisma.pedido.updateMany({
+      where: { id, estado: pedido.estado },
       data: { estado: dto.estado },
-      include: PEDIDO_RICO_INCLUDE,
     })
+    if (count === 0) {
+      throw new ConflictException('El pedido cambió mientras tanto: actualizá la pantalla y probá de nuevo')
+    }
+    const actualizado = await this.prisma.pedido.findUniqueOrThrow({ where: { id }, include: PEDIDO_RICO_INCLUDE })
 
     // e. Emitir a cocina/mozo
     this.gateway.emitOrderUpdated(pedido.mesa.restauranteId, actualizado)
@@ -422,10 +457,17 @@ export class PedidosService {
 
     // 3. Validar que todos los pedidoItemId pertenecen al pedido
     const itemMap = new Map(pedido.items.map((i) => [i.id, i]))
+    const yaEditados = new Set<string>()
     for (const ed of dto.ediciones) {
       if (!itemMap.has(ed.pedidoItemId)) {
         throw new BadRequestException(`El ítem ${ed.pedidoItemId} no pertenece a este pedido`)
       }
+      // Cada ítem se edita una vez: repetido, las dos entradas se validan contra la misma cantidad y la auditoría quedaría
+      // con dos filas con el mismo "antes".
+      if (yaEditados.has(ed.pedidoItemId)) {
+        throw new BadRequestException('Un ítem no puede editarse dos veces en la misma edición')
+      }
+      yaEditados.add(ed.pedidoItemId)
     }
 
     // 4. Un pedido de una sesión con un cobro aprobado no se puede editar
@@ -450,6 +492,16 @@ export class PedidosService {
     // las dos operaciones ve el resultado de la otra y el cierre del pedido no se pierde.
     const cerrado = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "pedido" WHERE id = ${id} FOR UPDATE`
+
+      // El cobro de la mesa puede estar ocurriendo ahora mismo: la lectura de arriba es de antes. Primero se escribe la
+      // sesión (si sigue activa): si el cobro la está cerrando, esta escritura espera a que termine, y si todavía no empezó, su
+      // cierre choca con esta edición y reintenta con las cantidades nuevas. Recién ahí se miran los cobros aprobados (B-15).
+      await tx.sesionMesa.updateMany({ where: { id: pedido.sesionId, estado: 'activa' }, data: { estado: 'activa' } })
+      const cobrosAprobados = await tx.pago.count({ where: { sesionId: pedido.sesionId, estado: 'aprobado' } })
+      if (cobrosAprobados > 0) {
+        throw new BadRequestException('La mesa ya tiene un cobro registrado y el pedido no puede editarse.')
+      }
+
       for (const ed of dto.ediciones) {
         await tx.pedidoItem.update({
           where: { id: ed.pedidoItemId },
@@ -457,9 +509,17 @@ export class PedidosService {
         })
       }
 
+      // Anulado si después de esta edición no queda NINGÚN plato vigente, también si los demás se habían anulado en una edición
+      // anterior (B-29: antes solo si venían todos en esta, y el pedido quedaba "listo" o "pendiente" sin platos). Los que no
+      // vienen en la edición se leen acá, con el pedido bloqueado.
       const todosAnulados =
         dto.ediciones.every((e) => e.cantidadNueva === 0) &&
-        pedido.items.every((item) => dto.ediciones.some((e) => e.pedidoItemId === item.id))
+        (
+          await tx.pedidoItem.findMany({
+            where: { pedidoId: id, id: { notIn: dto.ediciones.map((e) => e.pedidoItemId) } },
+            select: { cantidad: true, cantidadEditada: true },
+          })
+        ).every((item) => (item.cantidadEditada ?? item.cantidad) === 0)
 
       if (todosAnulados) {
         await tx.pedido.update({ where: { id }, data: { estado: 'anulado' } })
@@ -491,8 +551,13 @@ export class PedidosService {
 
     const resultado = await this.getPedidoConEdiciones(id)
     this.gateway.emitOrderEdited(pedido.mesa.restauranteId, resultado)
-    // El cierre también llega como `order:updated`, que es lo que escuchan el salón y el comensal para el estado.
-    if (cerrado) this.gateway.emitOrderUpdated(pedido.mesa.restauranteId, resultado)
+
+    // Al comensal le llega el pedido SIN las ediciones: ahí van la justificación del mozo y su nombre, que son del personal
+    // (antes, cuando la edición cerraba el pedido, `order:updated` se las llevaba completas a la sala de la mesa). Si el pedido
+    // se cerró, `order:updated` cubre al salón, a la cocina y a la mesa; si no, solo se le avisa a la mesa (B-18).
+    const { ediciones: _soloDelPersonal, ...paraElComensal } = resultado
+    if (cerrado) this.gateway.emitOrderUpdated(pedido.mesa.restauranteId, paraElComensal)
+    else this.gateway.emitOrderUpdatedToSesion(pedido.sesionId, paraElComensal)
     return resultado
   }
 

@@ -1,0 +1,1 @@
+export { aplicarPedidoEditado } from './pedidosDelKanban'

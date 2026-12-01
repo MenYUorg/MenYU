@@ -310,39 +310,8 @@ export function CocinaPage() {
   const activasRef = useRef<string[]>([])
   // Pedidos que ya entraron a cocina en esta pantalla: decide fuera de React la primera entrada (sonido e impresion).
   const yaEntraron = useRef<Set<string>>(new Set())
-
-  const fetchAll = useCallback(async () => {
-    if (!restauranteId) return
-    setError(null)
-    setRefreshing(true)
-    try {
-      const [enPrep, listos] = await Promise.all([
-        api.pedidos.getByRestaurante(restauranteId, { estado: 'en_preparacion' }),
-        api.pedidos.getByRestaurante(restauranteId, { estado: 'listo' }),
-      ])
-      if (restauranteIdRef.current !== restauranteId) return   // respuesta de un restaurante anterior
-      sembrarEntradas(yaEntraron.current, [...enPrep, ...listos].map((p) => p.id))
-      setPedidos([...enPrep, ...listos])
-    } catch {
-      if (restauranteIdRef.current === restauranteId) setError('No se pudieron cargar los pedidos.')
-    } finally {
-      setRefreshing(false)
-    }
-  }, [restauranteId])
-
-  const handleConectar = useCallback(async () => {
-    try {
-      await conectarImpresora()
-      setConectada(true)
-    } catch {
-      console.error('No se pudo conectar la impresora.')
-    }
-  }, [])
-
-  useEffect(() => { restauranteIdRef.current = restauranteId }, [restauranteId])
-
-  // Antes de los efectos de carga y de socket: al cambiar de restaurante arranca un registro vacio.
-  useEffect(() => { yaEntraron.current.clear() }, [restauranteId])
+  // El restaurante cuya lista ya se cargó una vez: de ahí en más, lo que aparece en una recarga entró sin que se viera.
+  const restauranteCargado = useRef<string | null>(null)
 
   // Un pedido entra a cocina UNA vez por pantalla: suena e imprime (solo los items de la pestania de este dispositivo)
   // la primera vez (sin las líneas eliminadas; si no queda ninguna, no imprime). Solo usa refs: puede llamarse desde el
@@ -356,10 +325,56 @@ export function CocinaPage() {
     if (paraImprimir) imprimirPedido(paraImprimir).catch(console.error)
   }, [])
 
+  const fetchAll = useCallback(async () => {
+    if (!restauranteId) return
+    setError(null)
+    setRefreshing(true)
+    try {
+      const [enPrep, listos] = await Promise.all([
+        api.pedidos.getByRestaurante(restauranteId, { estado: 'en_preparacion' }),
+        api.pedidos.getByRestaurante(restauranteId, { estado: 'listo' }),
+      ])
+      if (restauranteIdRef.current !== restauranteId) return   // respuesta de un restaurante anterior
+      // Lo que entró a preparación mientras la pantalla no escuchaba (un corte, o hasta tocar "Actualizar") suena y se
+      // imprime como si llegara por el socket (B-26). La primera lectura no: lo que ya estaba no es una novedad.
+      if (restauranteCargado.current === restauranteId) enPrep.forEach(alEntrarACocina)
+      sembrarEntradas(yaEntraron.current, [...enPrep, ...listos].map((p) => p.id))
+      restauranteCargado.current = restauranteId
+      setPedidos([...enPrep, ...listos])
+    } catch {
+      if (restauranteIdRef.current === restauranteId) setError('No se pudieron cargar los pedidos.')
+    } finally {
+      setRefreshing(false)
+    }
+  }, [restauranteId, alEntrarACocina])
+
+  const handleConectar = useCallback(async () => {
+    try {
+      await conectarImpresora()
+      setConectada(true)
+    } catch {
+      console.error('No se pudo conectar la impresora.')
+    }
+  }, [])
+
+  useEffect(() => { restauranteIdRef.current = restauranteId }, [restauranteId])
+
+  // Antes de los efectos de carga y de socket: al cambiar de restaurante arranca un registro vacio.
+  useEffect(() => {
+    yaEntraron.current.clear()
+    restauranteCargado.current = null
+  }, [restauranteId])
+
   useEffect(() => { void fetchAll() }, [fetchAll])
 
   // Sin lista (o ante un fallo, la última buena) no hay pestañas: se ve todo.
   const { comandas, recargar: recargarComandas } = useComandas(restauranteId)
+
+  // Al recuperar la conexión se piden de nuevo los pedidos (lo que pasó en el medio se perdió) y las comandas (B-26).
+  useEffect(
+    () => socketService.onReconectado(() => { void fetchAll(); void recargarComandas() }),
+    [fetchAll, recargarComandas],
+  )
 
   useEffect(() => {
     setEleccion(restauranteId ? comandaRecordada(restauranteId) : null)

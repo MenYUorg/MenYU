@@ -11,6 +11,14 @@ require('dotenv').config({
   override: true,
 })
 
+// El .env trae las claves de los servicios de staging (Supabase, el modelo del asistente): ningún e2e los toca. Un test que
+// necesite uno de esos servicios lo reemplaza por un doble.
+Object.assign(process.env, {
+  SUPABASE_URL: 'http://127.0.0.1:9',
+  SUPABASE_SERVICE_ROLE_KEY: 'e2e-clave-falsa',
+  GOOGLE_GENERATIVE_AI_API_KEY: '',
+})
+
 const HOSTS_LOCALES = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
 function hostDe(url) {

@@ -10,11 +10,11 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  IsUrl,
   Max,
   Min,
 } from 'class-validator'
 import { TextoOpcional } from '../../common/texto-libre'
+import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
 
 // Topes de los datos para el asistente: van al prompt en cada pregunta, así que también acotan el contexto.
 const MAX_PORCION_PERSONAS = 100
@@ -32,7 +32,8 @@ export class UpdateItemDto {
 
   @ApiPropertyOptional({ example: 1600.00 })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber()
+  @EsMontoEnPesos()
   @Min(0)
   precioBase?: number
 
@@ -60,11 +61,6 @@ export class UpdateItemDto {
   @IsOptional()
   @IsBoolean()
   esRecomendado?: boolean
-
-  @ApiPropertyOptional({ example: 'https://storage.example.com/nueva-imagen.jpg' })
-  @IsOptional()
-  @IsUrl()
-  imagenUrl?: string
 
   // ── Datos para el asistente de mesa (docs/asistente/specs/asistente.md) ──
   // Todos opcionales: sin mandarlos no cambian y null los borra (el asistente dice que no tiene el dato).

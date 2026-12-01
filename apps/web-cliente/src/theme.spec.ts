@@ -55,6 +55,8 @@ describe('theme.ts: los pares de colores que se usan para texto llegan a 4,5:1 (
     ['texto blanco sobre navy (encabezados)', C.white, C.navy],
     ['aviso de error sobre blanco', C.error, C.white],
     ['aviso de error sobre el rosado', C.error, C.orangeSoft],
+    ['texto ámbar oscuro sobre el ámbar suave (distintivo "Modificado" de Mis pedidos)', C.amberText, C.amberSoft],
+    ['texto ámbar oscuro sobre blanco', C.amberText, C.white],
   ])('%s', (_que, texto, fondo) => {
     expect(razonDeContraste(texto, fondo)).toBeGreaterThanOrEqual(TEXTO_NORMAL)
   })

@@ -88,7 +88,6 @@ export interface CreateItemRequest {
   descripcion?: string
   comandaId?: string
   disponible?: boolean
-  imagenUrl?: string
 }
 
 export interface UpdateItemRequest {
@@ -97,7 +96,6 @@ export interface UpdateItemRequest {
   descripcion?: string
   comandaId?: string
   disponible?: boolean
-  imagenUrl?: string
 }
 
 /** Descuento de un ítem (PUT /items/:id/descuento). Se manda exactamente uno de los dos: el backend calcula el otro. */

@@ -111,6 +111,7 @@ describe('ComensalesService', () => {
       // Arrange
       prisma.comensal.findFirst.mockResolvedValue(null)
       prisma.comensal.create.mockResolvedValue({ id: 'com-1' })
+      comensalesEnLaBase({ id: 'com-x', sesionId: SESION })
 
       // Act
       await service.crearComensal(SESION, { nombre: 'Ana', esOwner: true, creadoPorComensalId: 'com-x' })
@@ -120,7 +121,45 @@ describe('ComensalesService', () => {
     })
   })
 
+  // B-53: con la mesa cerrada, el token del comensal (vale 12 horas) seguía cambiando la división
+  describe('con la mesa ya cerrada (B-53)', () => {
+    beforeEach(() => {
+      prisma.sesionMesa.findUnique.mockResolvedValue({ id: SESION, estado: 'cerrada' })
+      comensalesEnLaBase(ANA, BETO)
+      prisma.pedidoItem.findUnique.mockResolvedValue(ITEM_DE_LA_SESION)
+    })
+
+    it.each([
+      ['etiquetar', () => service.etiquetarItem(SESION, { pedidoItemId: 'pi-1', comensalId: 'com-ana' })],
+      ['quitar una etiqueta', () => service.desetiquetarItem(SESION, 'pi-1', 'com-ana')],
+      ['borrar un comensal', () => service.borrarComensal(SESION, 'com-beto', 'com-ana')],
+    ])('%s responde 400 y no escribe', async (_caso, intento) => {
+      await expect(intento()).rejects.toThrow(new BadRequestException('La sesión no está activa'))
+
+      expect(prisma.itemComensal.upsert).not.toHaveBeenCalled()
+      expect(prisma.itemComensal.delete).not.toHaveBeenCalled()
+      expect(prisma.comensal.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('quién creó a un comensal (B-53)', () => {
+    it('tiene que ser alguien de la misma mesa', async () => {
+      prisma.sesionMesa.findUnique.mockResolvedValue({ id: SESION, estado: 'activa' })
+      comensalesEnLaBase({ id: 'com-ajeno', sesionId: 'otra-sesion' })
+
+      await expect(service.crearComensal(SESION, { nombre: 'Zoe', creadoPorComensalId: 'com-ajeno' })).rejects.toThrow(
+        new NotFoundException('Comensal no encontrado en esta sesión'),
+      )
+
+      expect(prisma.comensal.create).not.toHaveBeenCalled()
+    })
+  })
+
   describe('borrarComensal', () => {
+    beforeEach(() => {
+      prisma.sesionMesa.findUnique.mockResolvedValue({ id: SESION, estado: 'activa' })
+    })
+
     it('quien creó a un comensal puede borrarlo: se borran sus etiquetas y el comensal', async () => {
       // Arrange
       comensalesEnLaBase(ANA, BETO)
@@ -217,6 +256,17 @@ describe('ComensalesService', () => {
       await expect(reclamo).rejects.toThrow(new NotFoundException('PIN incorrecto o el comensal no existe en esta sesión'))
     })
 
+    // B-53: sin límite, cualquiera de la mesa probaba los 10.000 PIN
+    it('después de 10 intentos fallidos en la mesa responde 429, aunque el PIN sea correcto', async () => {
+      sesionConPin()
+      prisma.comensal.findUnique.mockResolvedValue(ANA)
+      for (let i = 0; i < 10; i++) await service.reclamarComensal(SESION, { nombre: 'Ana', pin: '9999' }).catch(() => undefined)
+
+      await expect(service.reclamarComensal(SESION, { nombre: 'Ana', pin: '1234' })).rejects.toThrow(
+        'Demasiados intentos fallidos. Probá de nuevo en 15 minutos.',
+      )
+    })
+
     it('con un nombre que no existe responde el mismo 404 genérico', async () => {
       // Arrange
       sesionConPin()
@@ -232,6 +282,7 @@ describe('ComensalesService', () => {
 
   describe('etiquetas de ítems', () => {
     beforeEach(() => {
+      prisma.sesionMesa.findUnique.mockResolvedValue({ id: SESION, estado: 'activa' })
       comensalesEnLaBase(ANA)
       prisma.pedidoItem.findUnique.mockResolvedValue(ITEM_DE_LA_SESION)
     })
