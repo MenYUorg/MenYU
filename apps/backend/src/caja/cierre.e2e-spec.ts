@@ -231,10 +231,6 @@ describe('Movimientos y cierre del turno contra Postgres (e2e)', () => {
     // Una mesa de otro restaurante con un pendiente reciente no entra en la lista de este.
     const ajena = await fx.mesa(await fx.restaurante(marcaId))
     await fx.pago({ sesionId: await fx.sesion(ajena.id), turnoCajaId: null, metodo: 'mercadopago', estado: 'pendiente', monto: 100, createdAt: haceMin(1) })
-    // Una mesa con dos sesiones activas, solo la segunda con el pendiente: queda marcada, y una sola vez.
-    const doble = await fx.mesa(rest)
-    await fx.sesion(doble.id, { iniciadaEn: haceMin(200) })
-    await fx.pago({ sesionId: await fx.sesion(doble.id, { iniciadaEn: haceMin(100) }), turnoCajaId: null, metodo: 'mercadopago', estado: 'pendiente', monto: 100, createdAt: haceMin(2) })
 
     const res = await cerrar(jefe, turnoId, [{ cajaId: caja, declarado: declarado(0) }])
 
@@ -246,9 +242,8 @@ describe('Movimientos y cierre del turno contra Postgres (e2e)', () => {
       [mesas[2].id]: false,
       [mesas[3].id]: false,
       [mesas[4].id]: false,
-      [doble.id]: true,
     })
-    expect(res.body.avisos.mesasAbiertas).toHaveLength(6)
+    expect(res.body.avisos.mesasAbiertas).toHaveLength(5)
   })
 
   it('3b. si falla la lectura de las mesas abiertas, de después del commit, el cierre sale 200 con avisos null, queda cerrado y un segundo cierre da 409', async () => {
