@@ -33,12 +33,17 @@ export default function CheckInRedirectPage() {
   const restauranteId = params.get('restaurantId')
   // Un link sin el código de la mesa no se puede abrir: se avisa sin llamar al servidor.
   const [estado, setEstado] = useState<Estado>(tableCode || sesionId ? 'abriendo' : 'qr')
+  // El servidor explica los 429 (demasiados ingresos o intentos): no es un problema de conexión
+  const [aviso, setAviso] = useState<string | null>(null)
   const iniciado = useRef(false)
 
   const volverAlInicio = () => navigate('/', { replace: true })
   const { entrar, pantalla } = useEntrarAMesa({
     reemplazar: true,
-    alFallar: ({ status }) => setEstado(estadoDelFallo(status)),
+    alFallar: ({ status, mensaje }) => {
+      setAviso(status === 429 ? mensaje : null)
+      setEstado(estadoDelFallo(status))
+    },
     alVolver: volverAlInicio,
   })
   // Con el restaurante del link, el servidor comprueba que la mesa sea de ese restaurante (409 si no).
@@ -66,5 +71,5 @@ export default function CheckInRedirectPage() {
   // Las pantallas del modo seguro (anfitrión, código de la mesa) van en lugar de las de este flujo.
   if (pantalla) return pantalla
   if (estado === 'abriendo') return <AbriendoMesaScreen />
-  return <CheckInFalloScreen motivo={estado} restauranteId={restauranteId} onReintentar={reintentar} />
+  return <CheckInFalloScreen motivo={estado} restauranteId={restauranteId} onReintentar={reintentar} aviso={aviso} />
 }
