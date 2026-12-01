@@ -19,6 +19,7 @@ import { TomaPedidosPage } from './pages/admin/gerente/TomaPedidosPage'
 import { AuditoriaPage } from './pages/admin/auditoria/AuditoriaPage'
 import { MarcaPage } from './pages/admin/marca/MarcaPage'
 import { AsistentePage } from './pages/admin/asistente/AsistentePage'
+import { MercadoPagoPage } from './pages/admin/mercado-pago/MercadoPagoPage'
 import { RoleGuard } from './components/RoleGuard'
 import { useRolActual } from './store/contextStore'
 
@@ -90,6 +91,8 @@ export function App() {
             <Route path="/admin/mozos"  element={<MozosPage />} />
             {/* El asistente de la carta: los mismos roles que la edición de la carta */}
             <Route path="/admin/asistente" element={<AsistentePage />} />
+            {/* La conexión de Mercado Pago: OWNER y GERENTE (a donde vuelve el callback del OAuth) */}
+            <Route path="/admin/mercado-pago" element={<RoleGuard roles={['OWNER', 'GERENTE']}><MercadoPagoPage /></RoleGuard>} />
 
             {/* Solo OWNER */}
             <Route path="/admin/dashboard" element={

@@ -10,6 +10,15 @@ export interface Pago {
   createdAt: string
 }
 
+/** Estado de la conexión de Mercado Pago de un restaurante (`GET /payments/mercadopago/oauth/estado`). Nunca trae tokens. */
+export interface EstadoConexionMercadoPago {
+  conectado: boolean
+  /** Cuándo vence el access token; se renueva solo. Null si no está conectado. */
+  venceEn: string | null
+  /** Cuándo se desconectó porque Mercado Pago rechazó el acceso; null si nunca o si ya reconectó. */
+  desconectadoEn: string | null
+}
+
 /** Un pago marcado para revisión, como lo devuelve `GET /payments/requieren-revision`. */
 export interface PagoParaRevision {
   pagoId: string
