@@ -27,6 +27,15 @@ Decisiones del equipo (2026-11-30): **B-45**, cada local puede crear clasificaci
 | **B-57** | Ninguna app se puede cargar dentro de otro sitio | Cabeceras en los cuatro `vercel.json` |
 | **B-60** | (Equipo) Los e2e ya no usan las claves de staging | `jest.e2e.config.js` |
 
+### Agregados después (2026-12-01): B-58 y B-59
+
+| ID | Qué cambia para quien usa la app | Cómo |
+|---|---|---|
+| **B-58** | Al entrar al panel ya no se piden datos con el restaurante que quedó de otra cuenta. Se ve "Cargando…" un instante en lugar de la pantalla | `contextStore.ts`: no usa el guardado hasta comprobarlo; `Shell` espera la primera carga |
+| **B-59** | La pantalla "No pudimos revisar a qué tenés acceso" tiene **"Cerrar sesión"**; web-staff ya no muestra "no tenés restaurante" mientras carga | `RequireAuth.tsx`; `web-staff/src/App.tsx` |
+
+Verificación: typecheck y lint pasan; web-admin 1109, web-staff 820 y `packages/auth-client` 95 tests. Estos cambios son chicos y no pasaron por el `revisor`.
+
 ## Revisión independiente
 
 El subagente `revisor` aprobó con observaciones. Qué se hizo con cada una:
@@ -49,10 +58,6 @@ El subagente `revisor` aprobó con observaciones. Qué se hizo con cada una:
 ## Pendiente
 
 - **B-49 (Cloudflare):** en *Workers & Pages → `menyu` → Settings → Build → Branch control*, dejar `main` como rama de producción y desactivar las builds de otras ramas (o que su comando sea `npx wrangler versions upload`, que no publica). Documentación: [Build branches](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/). Después, actualizar la advertencia de `landing/menyu-landing/README.md` y `landing/wrangler.jsonc`.
-- **B-58 y B-59 (confirmados leyendo el código, sin corregir, esperan decisión):**
-  - web-admin pide los datos con el restaurante guardado en el navegador antes de cargar el contexto: con otra cuenta, errores 403 al entrar.
-  - La pantalla "No pudimos revisar a qué tenés acceso" no ofrece cerrar sesión.
-  - web-staff muestra "Todavía no tenés un restaurante asignado" un instante en cada carga.
 - **B-46:** reusar el comensal cuando quien vuelve a escanear ya estaba en la mesa (pide un cambio en la app del comensal).
 
 ## Verificación (2026-12-01)

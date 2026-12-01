@@ -1,6 +1,6 @@
 # Revisión de bugs — Tanda 3: login y permisos
 
-Rama: `fix/revision-bugs`, 2026-11-30. Estado: **B-42 a B-48, B-50 a B-57 y B-60 corregidos (ver [06-correcciones-tanda-3.md](06-correcciones-tanda-3.md)); B-49, B-58 y B-59 pendientes.** Lo que sigue describe el código como estaba antes de corregirlo.
+Rama: `fix/revision-bugs`, 2026-11-30. Estado: **todo corregido salvo B-49, que se resuelve en Cloudflare (ver [06-correcciones-tanda-3.md](06-correcciones-tanda-3.md)).** Lo que sigue describe el código como estaba antes de corregirlo.
 
 ## Cómo se detectó
 
