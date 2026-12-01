@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import { EtiquetaDietaria, NivelPicante, Prisma, TamanioPorcion, Temperatura } from '@prisma/client'
 import { enAlgunaSeccionDeLaCarta } from '../common/carta-publica'
 import { derivarDescuento, formatearPesos } from '../items/descuento.util'
 import { PrismaService } from '../prisma/prisma.service'
 import { armarSystemPrompt } from './system-prompt'
+import { primeros } from './texto'
 
 // Arma el contexto del restaurante (docs/asistente/specs/asistente.md, "System prompt y armado del contexto"): un texto
 // determinístico a partir de la base. Está separado de la llamada al modelo (decisión 10 de la definición): sumar el modo
@@ -14,6 +15,17 @@ import { armarSystemPrompt } from './system-prompt'
  * cantidad y cada una suma hasta 1.200 caracteres en todas las preguntas al modelo.
  */
 export const MAX_PREGUNTAS_FRECUENTES = 30
+
+/**
+ * La descripción de un plato entra al contexto recortada: cada plato puede tener 2.000 caracteres, y con una carta grande el
+ * contexto se multiplica en cada pregunta (B-93). Lo que el cliente necesita saber de un plato cabe en unas líneas.
+ */
+export const MAX_DESCRIPCION_EN_EL_CONTEXTO = 300
+
+/** Si el contexto pasa de esto se avisa en el log: cada pregunta de ese restaurante cuesta de más y gasta cupo de todos. */
+export const MAX_CARACTERES_DEL_CONTEXTO = 60_000
+/** El aviso de arriba sale una vez por hora y por restaurante: si no, llenaría el log con cada pregunta de ese local. */
+const ESPERA_ENTRE_AVISOS_MS = 60 * 60 * 1000
 
 const RESTAURANTE_SELECT = {
   nombre: true,
@@ -87,7 +99,14 @@ const SERVICIOS: ReadonlyArray<[Servicio, string]> = [
  * "cerrarlo" (regla 5 del system prompt).
  */
 export function comoDato(texto: string): string {
-  return texto.replace(/\s+/g, ' ').replace(/={3,}/g, '=').trim()
+  // Primero se lleva a la forma compatible (el "＝" de ancho completo pasa a "=") y se sacan los caracteres de formato
+  // (los invisibles que se pueden meter entre los "="): si no, `=\u200B=\u200B=` pasaba por un delimitador distinto (B-107).
+  return texto.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').replace(/={3,}/g, '=').trim()
+}
+
+/** Hasta `max` caracteres, con puntos suspensivos si se cortó. */
+function recortadoA(texto: string, max: number): string {
+  return texto.length <= max ? texto : `${primeros(texto, max - 1).trimEnd()}…`
 }
 
 /** `comoDato`, o null si no queda nada. */
@@ -139,7 +158,8 @@ function dietas(plato: Plato): string | null {
 const esTexto = (parte: string | null): parte is string => parte !== null
 
 function lineaDelPlato(plato: Plato): string {
-  const descripcion = dato(plato.descripcion)
+  const completa = dato(plato.descripcion)
+  const descripcion = completa && recortadoA(completa, MAX_DESCRIPCION_EN_EL_CONTEXTO)
   const acompanamiento = dato(plato.acompanamiento)
   const infoAdicional = dato(plato.infoAdicional)
   const partes = [
@@ -210,6 +230,9 @@ function seccionDePreguntas(preguntas: Pregunta[]): string | null {
 
 @Injectable()
 export class ContextoService {
+  private readonly logger = new Logger(ContextoService.name)
+  private readonly ultimoAvisoDelTamanio = new Map<string, number>()
+
   constructor(private readonly prisma: PrismaService) {}
 
   /** El system prompt con los datos del restaurante. Que el asistente esté habilitado lo valida AsistenteService. */
@@ -238,6 +261,20 @@ export class ContextoService {
     ]
       .filter(esTexto)
       .join('\n\n')
-    return armarSystemPrompt(contexto)
+    const sistema = armarSystemPrompt(contexto)
+    if (sistema.length > MAX_CARACTERES_DEL_CONTEXTO && this.tocaAvisar(restauranteId)) {
+      this.logger.warn(
+        `El contexto del restaurante ${restauranteId} tiene ${sistema.length} caracteres (el aviso es a partir de ${MAX_CARACTERES_DEL_CONTEXTO}): ` +
+          'cada pregunta de ese local cuesta de más y gasta cupo del modelo de todos',
+      )
+    }
+    return sistema
+  }
+
+  private tocaAvisar(restauranteId: string): boolean {
+    const ahora = Date.now()
+    if (ahora - (this.ultimoAvisoDelTamanio.get(restauranteId) ?? 0) < ESPERA_ENTRE_AVISOS_MS) return false
+    this.ultimoAvisoDelTamanio.set(restauranteId, ahora)
+    return true
   }
 }

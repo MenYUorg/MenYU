@@ -13,7 +13,10 @@
 //
 // Igual hace falta la base local con el seed: ContextoService arma el system prompt de verdad; lo único falso es el modelo.
 // Siempre con --salida a un archivo temporal, fuera de docs/asistente/evaluacion/, para no mezclar una prueba con una
-// corrida real (y para que la guarda de "no pisa una corrida" no cuente las pruebas).
+// corrida real (y para que la guarda de "no pisa una corrida" no cuente las pruebas). Sin --salida, o con una dentro de esa
+// carpeta, evaluar.mjs se niega a correr.
+// Le avisa a evaluar.mjs que el modelo es falso: así se niega a guardar la prueba en docs/asistente/evaluacion/ (B-110).
+process.env.GEMINI_SIMULADO = '1'
 let llamadas = 0
 const fallarEn = Number(process.env.FALLAR_EN || 0)
 const original = globalThis.fetch

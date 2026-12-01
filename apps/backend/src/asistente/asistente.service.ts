@@ -10,14 +10,19 @@ import { errorDelAsistente } from './errores'
 import { LimitePorIpService } from './limite-por-ip.service'
 import { MensajeDelChat, ProveedorService } from './proveedor.service'
 import { RegistroAsistenteService } from './registro-asistente.service'
+import { primeros, ultimos } from './texto'
 
 /** Las respuestas del asistente que vuelven en el historial: una de 500 tokens ronda los 2.500 caracteres. */
 const MAX_CARACTERES_RESPUESTA_EN_HISTORIAL = 4000
+/** Todo el historial junto: unas cuatro vueltas de preguntas y respuestas (B-97). Lo que sobra son los turnos más viejos. */
+const MAX_CARACTERES_DEL_HISTORIAL = 12_000
 
 /**
  * El historial que va al modelo: los últimos N mensajes (el backend trunca, no rechaza), cada uno con un tope de largo y
  * sin los vacíos. Arranca en un mensaje del usuario y une los seguidos del mismo rol (una pregunta que se quedó sin
- * respuesta porque falló deja dos seguidos), porque hay proveedores que piden que los roles alternen.
+ * respuesta porque falló deja dos seguidos), porque hay proveedores que piden que los roles alternen. Lo unido no pasa del
+ * tope de un mensaje (se queda con lo último) y todo junto no pasa de `MAX_CARACTERES_DEL_HISTORIAL`: el historial lo manda
+ * el cliente, y uno inventado no puede inflar lo que se le paga al modelo (B-97).
  */
 export function historialParaElModelo(
   mensajes: MensajeDelChat[],
@@ -27,16 +32,21 @@ export function historialParaElModelo(
     .slice(-maxMensajesHistorial)
     .map((m) => ({
       rol: m.rol,
-      contenido: m.contenido.trim().slice(0, m.rol === 'usuario' ? maxCaracteresPregunta : MAX_CARACTERES_RESPUESTA_EN_HISTORIAL),
+      contenido: primeros(m.contenido.trim(), m.rol === 'usuario' ? maxCaracteresPregunta : MAX_CARACTERES_RESPUESTA_EN_HISTORIAL),
     }))
     .filter((m) => m.contenido !== '')
+  const tope = (rol: MensajeDelChat['rol']) => (rol === 'usuario' ? maxCaracteresPregunta : MAX_CARACTERES_RESPUESTA_EN_HISTORIAL)
   const desdeElUsuario = recortados.slice(Math.max(0, recortados.findIndex((m) => m.rol === 'usuario')))
-  return desdeElUsuario.reduce<MensajeDelChat[]>((historial, mensaje) => {
-    const anterior = historial[historial.length - 1] as MensajeDelChat | undefined
-    if (anterior?.rol === mensaje.rol) anterior.contenido = `${anterior.contenido}\n\n${mensaje.contenido}`
-    else historial.push(mensaje)
-    return historial
+  const historial = desdeElUsuario.reduce<MensajeDelChat[]>((acumulado, mensaje) => {
+    const anterior = acumulado[acumulado.length - 1] as MensajeDelChat | undefined
+    if (anterior?.rol === mensaje.rol) anterior.contenido = ultimos(`${anterior.contenido}\n\n${mensaje.contenido}`, tope(mensaje.rol))
+    else acumulado.push(mensaje)
+    return acumulado
   }, [])
+  const largo = () => historial.reduce((suma, m) => suma + m.contenido.length, 0)
+  // La pregunta (el último) se queda siempre; antes se van los turnos más viejos, y el historial sigue arrancando por el usuario.
+  while (historial.length > 1 && (largo() > MAX_CARACTERES_DEL_HISTORIAL || historial[0].rol !== 'usuario')) historial.shift()
+  return historial
 }
 
 /**
@@ -62,7 +72,7 @@ export class AsistenteService {
     ip: string | undefined,
   ): Promise<ReadableStream<UIMessageChunk>> {
     await this.exigirAsistenteHabilitado(restauranteId)
-    const sesionMesaId = this.sesionDeMesa(restauranteId, authHeader)
+    const sesionMesaId = await this.sesionDeMesa(restauranteId, authHeader)
     const configuracion = configuracionDelAsistente()
     const pregunta = this.pregunta(mensajes, configuracion.maxCaracteresPregunta)
     const historial = historialParaElModelo(mensajes, configuracion)
@@ -76,11 +86,22 @@ export class AsistenteService {
     )
     if (!inicio.ok) throw errorDelAsistente(inicio.codigo)
 
-    const system = await this.contexto.systemPrompt(restauranteId)
+    let system: string
+    try {
+      system = await this.contexto.systemPrompt(restauranteId)
+    } catch (error) {
+      // Todavía no se llamó al modelo: el intento no cuenta, igual que si el proveedor falla antes de responder.
+      await this.registro.descartar(inicio.id)
+      throw error
+    }
     const arranque = await this.proveedor.responder(system, historial, (resultado) =>
       this.registro.completar(inicio.id, resultado),
     )
-    if (!arranque.ok) throw errorDelAsistente(arranque.error.codigo, arranque.error.mensaje)
+    if (!arranque.ok) {
+      // No se gastó nada: el intento no cuenta (B-108). Uno que falla a mitad de la respuesta, en cambio, ya se pagó.
+      await this.registro.descartar(inicio.id)
+      throw errorDelAsistente(arranque.error.codigo, arranque.error.mensaje)
+    }
     return arranque.stream
   }
 
@@ -97,9 +118,10 @@ export class AsistenteService {
 
   /**
    * El token de la sesión de mesa es opcional: sin él, la pregunta entra "sin sesión" (la carta vista desde Discovery).
-   * Si viene, se verifica como en orders, pedidos y waiter-calls, y tiene que ser de este restaurante.
+   * Si viene, se verifica como en orders, pedidos y waiter-calls, tiene que ser de este restaurante y la mesa tiene que seguir
+   * abierta: el token dura 12 horas, y quien ya pagó no puede seguir esquivando el límite por IP con él (B-99).
    */
-  private sesionDeMesa(restauranteId: string, authHeader: string | undefined): string | null {
+  private async sesionDeMesa(restauranteId: string, authHeader: string | undefined): Promise<string | null> {
     if (!authHeader) return null
     let sesion: SessionJwtPayload
     try {
@@ -108,6 +130,8 @@ export class AsistenteService {
       throw errorDelAsistente('sesion_invalida')
     }
     if (sesion.restauranteId !== restauranteId) throw errorDelAsistente('sesion_invalida')
+    const deLaMesa = await this.prisma.sesionMesa.findUnique({ where: { id: sesion.sesionId }, select: { estado: true } })
+    if (deLaMesa?.estado !== 'activa') throw errorDelAsistente('sesion_invalida')
     return sesion.sesionId
   }
 

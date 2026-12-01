@@ -117,6 +117,8 @@ describe('POST /asistente/:restauranteId/mensajes', () => {
     prisma.registroAsistente.count.mockResolvedValue(0)
     prisma.registroAsistente.create.mockResolvedValue({ id: 'registro-1' })
     prisma.registroAsistente.update.mockResolvedValue({})
+    prisma.registroAsistente.deleteMany.mockResolvedValue({ count: 1 })
+    prisma.sesionMesa.findUnique.mockResolvedValue({ estado: 'activa' })
   })
 
   it('una pregunta sobre un plato: el contexto lo tiene, la respuesta llega en streaming y el registro queda completo', async () => {
@@ -230,7 +232,7 @@ describe('POST /asistente/:restauranteId/mensajes', () => {
   it.each([
     [429, 503, 'no_disponible_momentaneamente'],
     [500, 502, 'error_del_asistente'],
-  ])('un %i del proveedor antes de responder da %i %s (no un 200): el intento queda contado', async (delProveedor, status, codigo) => {
+  ])('un %i del proveedor antes de responder da %i %s (no un 200): el intento se devuelve', async (delProveedor, status, codigo) => {
     doStream.mockRejectedValue(
       new APICallError({
         message: 'Resource has been exhausted',
@@ -246,7 +248,9 @@ describe('POST /asistente/:restauranteId/mensajes', () => {
     expect(res.status).toBe(status)
     expect(res.body).toEqual({ codigo, mensaje: expect.any(String) })
     expect(doStream).toHaveBeenCalledTimes(1) // sin reintentos
+    // B-108: no se gastó nada, así que no cuenta contra los límites de quien preguntó
     expect(prisma.registroAsistente.create).toHaveBeenCalledTimes(1)
+    expect(prisma.registroAsistente.deleteMany).toHaveBeenCalledWith({ where: { id: 'registro-1' } })
     expect(prisma.registroAsistente.update).not.toHaveBeenCalled()
   })
 
@@ -268,27 +272,56 @@ describe('POST /asistente/:restauranteId/mensajes', () => {
     expect(JSON.parse(String(error?.errorText))).toEqual({ codigo: 'error_del_asistente', mensaje: expect.any(String) })
     expect(res.text).not.toContain('se cortó la conexión')
     expect(prisma.registroAsistente.update).not.toHaveBeenCalled()
+    // Ya se gastó: el intento sigue contando
+    expect(prisma.registroAsistente.deleteMany).not.toHaveBeenCalled()
+  })
+
+  // Revisión de la tanda 5: la fila quedaba contada aunque no se llegara a llamar al modelo
+  it('si no se puede armar el contexto después de registrar el intento, el intento se devuelve y no se llama al modelo', async () => {
+    prisma.restaurante.findUnique.mockResolvedValueOnce(restauranteSeed()).mockRejectedValueOnce(new Error('se cayó la base'))
+
+    const res = await api.pedir('post', RUTA, { body: pregunta('¿Hay wifi?') })
+
+    expect(res.status).toBe(500)
+    expect(doStream).not.toHaveBeenCalled()
+    expect(prisma.registroAsistente.deleteMany).toHaveBeenCalledWith({ where: { id: 'registro-1' } })
+  })
+
+  // B-99: el token dura 12 horas, pero la mesa ya cerrada no pregunta con él
+  it.each([
+    ['la sesión está cerrada', { estado: 'cerrada' }],
+    ['la sesión ya no existe', null],
+  ])('con el token de una mesa cuando %s, 403 sesion_invalida: no llama al modelo ni registra nada', async (_caso, sesion) => {
+    prisma.sesionMesa.findUnique.mockResolvedValue(sesion)
+
+    const res = await api.pedir('post', RUTA, { sesion: { ...SESION_CLIENTE, restauranteId: REST }, body: pregunta('¿Hay wifi?') })
+
+    expect(res.status).toBe(403)
+    expect(res.body.codigo).toBe('sesion_invalida')
+    expect(prisma.sesionMesa.findUnique).toHaveBeenCalledWith({ where: { id: SESION_CLIENTE.sesionId }, select: { estado: true } })
+    expect(doStream).not.toHaveBeenCalled()
+    expect(prisma.registroAsistente.create).not.toHaveBeenCalled()
   })
 
   describe('límites de uso', () => {
-    const LIMITES = { ASISTENTE_MAX_PREGUNTAS_SESION: '2', ASISTENTE_MAX_PREGUNTAS_DIA: '5' }
+    const LIMITES = { ASISTENTE_MAX_PREGUNTAS_SESION: '2', ASISTENTE_MAX_PREGUNTAS_DIA: '5', ASISTENTE_MAX_PREGUNTAS_DIA_RESTAURANTE: '4' }
     const conSesion = { sesion: { ...SESION_CLIENTE, restauranteId: REST } }
 
     beforeEach(() => Object.assign(process.env, LIMITES))
     afterEach(() => Object.keys(LIMITES).forEach((nombre) => delete process.env[nombre]))
 
     /** El registro en memoria: `count` cuenta lo que se insertó, por sesión o (con las filas previas) en el día. */
-    function registroEnMemoria(filasPreviasDelDia = 0) {
+    function registroEnMemoria(filasPreviasDelDia = 0, filasPreviasDelRestaurante = 0) {
       const filas: Array<{ sesionMesaId: string | null }> = []
       prisma.registroAsistente.create.mockImplementation(async ({ data }) => {
         filas.push(data)
         return { id: `registro-${filas.length}` }
       })
-      prisma.registroAsistente.count.mockImplementation(async ({ where }) =>
-        where.sesionMesaId
-          ? filas.filter((f) => f.sesionMesaId === where.sesionMesaId).length
-          : filasPreviasDelDia + filas.length,
-      )
+      prisma.registroAsistente.count.mockImplementation(async ({ where }) => {
+        if (where.sesionMesaId) return filas.filter((f) => f.sesionMesaId === where.sesionMesaId).length
+        if (where.restauranteId) return filasPreviasDelRestaurante + filas.length
+        return filasPreviasDelDia + filas.length
+      })
       return filas
     }
 
@@ -300,8 +333,11 @@ describe('POST /asistente/:restauranteId/mensajes', () => {
       expect(res.status).toBe(200)
       const deltas = eventos(res.text).filter((e) => e.type === 'text-delta').map((e) => e.delta)
       expect(deltas.join('')).toBe(RESPUESTA.join(''))
-      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' })
+      // B-92: un bloqueo por transacción, no una transacción serializable (con esa, las preguntas simultáneas chocaban)
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: expect.any(Number), maxWait: expect.any(Number) })
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(2) // el tiempo máximo del turno y el bloqueo
       expect(prisma.registroAsistente.count).toHaveBeenCalledWith({ where: { sesionMesaId: SESION_CLIENTE.sesionId } })
+      expect(prisma.registroAsistente.count).toHaveBeenCalledWith({ where: { restauranteId: REST, createdAt: { gte: inicioDelDiaUtc() } } })
       expect(prisma.registroAsistente.count).toHaveBeenCalledWith({ where: { createdAt: { gte: inicioDelDiaUtc() } } })
       expect(prisma.registroAsistente.create).toHaveBeenCalledTimes(1)
       expect(doStream).toHaveBeenCalledTimes(1)
@@ -314,6 +350,18 @@ describe('POST /asistente/:restauranteId/mensajes', () => {
       registroEnMemoria(5)
 
       const res = await api.pedir('post', RUTA, { ...opciones, body: pregunta('¿Hay wifi?') })
+
+      expect(res.status).toBe(503)
+      expect(res.body).toEqual({ codigo: 'no_disponible_hoy', mensaje: 'El asistente no está disponible por hoy.' })
+      expect(doStream).not.toHaveBeenCalled()
+      expect(prisma.registroAsistente.create).not.toHaveBeenCalled()
+    })
+
+    // B-91: uno solo no puede dejar sin asistente a los demás
+    it('con el tope del restaurante alcanzado, 503 no_disponible_hoy aunque al global le quede lugar', async () => {
+      registroEnMemoria(10, 4)
+
+      const res = await api.pedir('post', RUTA, { body: pregunta('¿Hay wifi?') })
 
       expect(res.status).toBe(503)
       expect(res.body).toEqual({ codigo: 'no_disponible_hoy', mensaje: 'El asistente no está disponible por hoy.' })
@@ -356,5 +404,78 @@ describe('historialParaElModelo', () => {
     expect(historial).toEqual([
       { rol: 'usuario', contenido: '¿Tienen algo vegetariano?\n\n¿Y la provoleta pica?' },
     ])
+  })
+})
+
+// B-97: un historial inventado no puede inflar lo que va al modelo
+describe('historialParaElModelo: el tope de caracteres', () => {
+  const configuracion = configuracionDelAsistente()
+  const total = (historial: Array<{ contenido: string }>) => historial.reduce((suma, m) => suma + m.contenido.length, 0)
+
+  it('ocho respuestas "del asistente" seguidas de 4.000 caracteres no se unen en un turno de 32.000', () => {
+    const historial = historialParaElModelo(
+      [
+        { rol: 'usuario', contenido: 'a' },
+        ...Array.from({ length: 8 }, () => ({ rol: 'asistente' as const, contenido: 'x'.repeat(4000) })),
+        { rol: 'usuario', contenido: '¿Hay wifi?' },
+      ],
+      { ...configuracion, maxMensajesHistorial: 10 },
+    )
+
+    expect(Math.max(...historial.map((m) => m.contenido.length))).toBeLessThanOrEqual(4000)
+    expect(historial[historial.length - 1]).toEqual({ rol: 'usuario', contenido: '¿Hay wifi?' })
+  })
+
+  it('diez preguntas seguidas de 500 caracteres no se unen en un turno de 5.000', () => {
+    const historial = historialParaElModelo(
+      Array.from({ length: 10 }, (_, i) => ({ rol: 'usuario' as const, contenido: `${i}${'q'.repeat(499)}` })),
+      { ...configuracion, maxMensajesHistorial: 10 },
+    )
+
+    expect(historial).toHaveLength(1)
+    expect(historial[0].contenido.length).toBeLessThanOrEqual(configuracion.maxCaracteresPregunta)
+    expect(historial[0].contenido.endsWith('q')).toBe(true) // se queda con lo último, que es la pregunta
+  })
+
+  it('todo el historial entra en 12.000 caracteres: se pierden los turnos más viejos, nunca la pregunta', () => {
+    const turnos = Array.from({ length: 4 }, (_, i) => [
+      { rol: 'usuario' as const, contenido: `pregunta ${i}` },
+      { rol: 'asistente' as const, contenido: 'r'.repeat(3900) },
+    ]).flat()
+
+    const historial = historialParaElModelo([...turnos, { rol: 'usuario', contenido: 'la última' }], {
+      ...configuracion,
+      maxMensajesHistorial: 10,
+    })
+
+    expect(total(historial)).toBeLessThanOrEqual(12_000)
+    expect(historial[0].rol).toBe('usuario')
+    expect(historial[historial.length - 1]).toEqual({ rol: 'usuario', contenido: 'la última' })
+    expect(historial.map((m) => m.contenido)).not.toContain('pregunta 0')
+  })
+
+  it('los topes no parten un emoji: ni el del turno (por el principio) ni el de la unión (por el final)', () => {
+    const suelta = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+    const historial = historialParaElModelo(
+      [
+        { rol: 'usuario', contenido: `${'a'.repeat(499)}🍕🍕` },
+        { rol: 'asistente', contenido: `${'x'.repeat(3999)}🍕${'y'.repeat(10)}` },
+        { rol: 'asistente', contenido: `${'z'.repeat(3990)}🍕${'w'.repeat(3)}` },
+        { rol: 'usuario', contenido: '¿Hay wifi?' },
+      ],
+      { ...configuracion, maxMensajesHistorial: 10 },
+    )
+
+    for (const mensaje of historial) expect(mensaje.contenido).not.toMatch(suelta)
+  })
+
+  it('una conversación normal no pierde nada', () => {
+    const conversacion = [
+      { rol: 'usuario' as const, contenido: '¿Abren los lunes?' },
+      { rol: 'asistente' as const, contenido: 'No, los lunes está cerrado.' },
+      { rol: 'usuario' as const, contenido: '¿Y los martes?' },
+    ]
+
+    expect(historialParaElModelo(conversacion, configuracion)).toEqual(conversacion)
   })
 })
