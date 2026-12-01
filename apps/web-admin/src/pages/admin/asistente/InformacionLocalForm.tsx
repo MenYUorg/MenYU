@@ -49,11 +49,14 @@ export function InformacionLocalForm({ informacion, onGuardar }: Props) {
     setGuardando(true)
     setError(null)
     setAviso(null)
+    const enviado = valor
     try {
-      const respuesta = await onGuardar(informacionParaGuardar(valor))
+      const respuesta = await onGuardar(informacionParaGuardar(enviado))
       const nueva = formularioDesdeInformacion(respuesta)
       setGuardada(nueva)
-      setValor(nueva)
+      // Si se escribió algo mientras se guardaba, se queda: el formulario no se pisa con lo devuelto y lo nuevo sigue
+      // pendiente de guardar (B-104).
+      setValor((actual) => (mismaInformacion(actual, enviado) ? nueva : actual))
       setAviso('Información guardada')
     } catch (err) {
       setError(mensajeDeLaApi(err, 'No se pudo guardar la información. Probá de nuevo en un rato.'))

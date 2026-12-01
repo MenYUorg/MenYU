@@ -4,6 +4,11 @@ import type { GuardarInformacionLocalInput } from '../../../services/api'
 /** Los mismos topes que valida el backend (van al prompt del asistente en cada pregunta). */
 export const LIMITES_INFORMACION = { horarios: 500, formasPago: 200 } as const
 export const LIMITES_PREGUNTA = { pregunta: 200, respuesta: 1000 } as const
+/**
+ * Cuántas preguntas frecuentes se pueden cargar: el mismo `MAX_PREGUNTAS_FRECUENTES` del backend, que solo le pasa al
+ * asistente las primeras. Más no entrarían a ninguna respuesta (B-98).
+ */
+export const MAX_PREGUNTAS_FRECUENTES = 30
 
 export type ClaveServicio = 'wifi' | 'petFriendly' | 'accesibleSillaRuedas' | 'opcionesParaChicos' | 'estacionamiento'
 
