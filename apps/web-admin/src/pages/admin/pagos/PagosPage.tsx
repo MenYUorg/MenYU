@@ -10,6 +10,7 @@ import { useContextStore, useRolActual } from '../../../store/contextStore'
 import { api, ApiError, pedirJson } from '../../../services/api'
 import { AdvertenciaDePagosPendientes } from './AdvertenciaDePagosPendientes'
 import { AvisoSinTurno } from './AvisoSinTurno'
+import { PagosParaRevision } from './PagosParaRevision'
 import { CampoDePropina } from './CampoDePropina'
 import { SelectorDeCaja } from './SelectorDeCaja'
 
@@ -616,6 +617,9 @@ export function PagosPage() {
       </div>
 
       {esGerente && cajas !== null && cajas.length === 0 && <AvisoSinTurno />}
+
+      {/* Los pagos de Mercado Pago que hay que mirar a mano (OWNER y GERENTE: es la pantalla de los dos) */}
+      <PagosParaRevision restauranteId={selectedRestauranteId} />
 
       {error && (
         <div style={{

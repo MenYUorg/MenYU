@@ -164,7 +164,7 @@ describe('PaymentsService: caja, cuenta, back_urls y webhooks sin cambios', () =
       // Assert
       expect(prisma.pago.findMany).toHaveBeenCalledTimes(1)
       const consulta = prisma.pago.findMany.mock.calls[0][0]
-      expect(consulta.where).toEqual({ requiereRevision: true, sesion: { mesa: { restauranteId: 'rest-1' } } })
+      expect(consulta.where).toEqual({ requiereRevision: true, revisionResueltaEn: null, sesion: { mesa: { restauranteId: 'rest-1' } } })
       expect(consulta.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }])
       expect(consulta.take).toBe(200)
       expect(MAX_PAGOS_PARA_REVISION).toBe(200)
@@ -244,15 +244,19 @@ describe('PaymentsService: caja, cuenta, back_urls y webhooks sin cambios', () =
     })
 
     it('aislamiento: con pagos marcados de dos restaurantes, solo aparecen los del pedido', async () => {
-      // Arrange: una base de mentira que aplica el where que le llega (marcados y del restaurante de la mesa)
+      // Arrange: una base de mentira que aplica el where que le llega (marcados, sin resolver y del restaurante de la mesa)
       const base = [
         { ...fila('del-1'), restauranteId: 'rest-1', requiereRevision: true },
         { ...fila('del-otro'), restauranteId: 'rest-otro', requiereRevision: true },
         { ...fila('sin-marca'), restauranteId: 'rest-1', requiereRevision: false },
+        { ...fila('resuelto'), restauranteId: 'rest-1', requiereRevision: true, revisionResueltaEn: new Date() },
       ]
       prisma.pago.findMany.mockImplementation(async ({ where }) =>
         base.filter(
-          (p) => p.requiereRevision === where.requiereRevision && p.restauranteId === where.sesion.mesa.restauranteId,
+          (p) =>
+            p.requiereRevision === where.requiereRevision &&
+            ((p as { revisionResueltaEn?: Date }).revisionResueltaEn ?? null) === where.revisionResueltaEn &&
+            p.restauranteId === where.sesion.mesa.restauranteId,
         ),
       )
 
