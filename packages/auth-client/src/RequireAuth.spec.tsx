@@ -98,6 +98,17 @@ describe('RequireAuth', () => {
     expect(irA).not.toHaveBeenCalled()
   })
 
+  // B-59: con el backend caído (o sin acceso a /auth/me) no había forma de salir ni de entrar con otra cuenta
+  it('desde la pantalla de error se puede cerrar sesión', async () => {
+    vi.mocked(obtenerPerfil).mockResolvedValue({ tipo: 'error' })
+    renderizar()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cerrar sesión' }))
+
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    await waitFor(() => expect(irA).toHaveBeenCalledWith('https://auth.menyu-app.com/'))
+  })
+
   it('el error se puede mostrar con la pantalla de la app', async () => {
     vi.mocked(obtenerPerfil).mockResolvedValue({ tipo: 'error' })
     render(

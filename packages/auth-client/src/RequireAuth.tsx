@@ -3,7 +3,7 @@ import { isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { clienteAuth } from './cliente'
 import { recargar } from './ir'
-import { irAlLogin, irASinAcceso, irASuApp } from './navegacion'
+import { irAlLogin, irASinAcceso, irASuApp, logout } from './navegacion'
 import { obtenerPerfil } from './perfil'
 import { alVolverALaPestana, INTERVALO_DE_REVALIDACION_MS, useRevalidarSesion } from './revalidacion'
 
@@ -37,6 +37,10 @@ function ErrorPorDefecto({ reintentar }: { reintentar: () => void }) {
       <p>No pudimos revisar a qué tenés acceso. Probá de nuevo en unos minutos.</p>
       <button type="button" onClick={reintentar}>
         Reintentar
+      </button>{' '}
+      {/* La salida cuando el backend no responde, o para entrar con otra cuenta (B-59) */}
+      <button type="button" onClick={() => void logout()}>
+        Cerrar sesión
       </button>
     </div>
   )
