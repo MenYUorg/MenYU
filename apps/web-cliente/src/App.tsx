@@ -27,6 +27,7 @@ import { usePublicMenuStore } from './store/publicMenuStore'
 import { GraciasCard } from './components/GraciasCard'
 import { Anunciador } from './components/Anunciador'
 import { SeguimientoDeRuta } from './components/SeguimientoDeRuta'
+import { MesaTerminadaContext } from './hooks/useMesaTerminada'
 import { alRechazarElToken, api, ApiError } from './services/api'
 import { anunciar } from './utils/anunciador'
 
@@ -114,7 +115,10 @@ function SessionGuard({ children }: { children: React.ReactNode }) {
         </div>
       )}
       {/* Con la tarjeta de gracias abierta (un diálogo de alerta), la pantalla de abajo queda inerte: sin foco ni lectura. */}
-      <div inert={showGracias}>{children}</div>
+      {/* El chat del asistente va en el <body>, fuera de lo inerte: se entera por acá y se cierra (B-102). */}
+      <MesaTerminadaContext.Provider value={showGracias}>
+        <div inert={showGracias}>{children}</div>
+      </MesaTerminadaContext.Provider>
     </>
   )
 }

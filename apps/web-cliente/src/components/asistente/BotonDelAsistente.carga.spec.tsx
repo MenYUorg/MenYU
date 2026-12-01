@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AsistenteDeLaCarta } from './BotonDelAsistente'
 
@@ -13,6 +13,15 @@ function chatQueTarda() {
     liberar = resolver
   })
   return { liberar, cargar: () => espera.then(() => ({ default: () => <p>El chat ya bajó</p> })) }
+}
+
+/** Un chat que no baja: `fallar()` hace fallar la descarga cuando el test quiere. */
+function chatQueFalla() {
+  let fallar!: () => void
+  const espera = new Promise<never>((_resolver, rechazar) => {
+    fallar = () => rechazar(new Error('Failed to fetch dynamically imported module'))
+  })
+  return { fallar, cargar: vi.fn(() => espera) }
 }
 
 function renderCarta(cargarElChat: Parameters<typeof AsistenteDeLaCarta>[0]['cargarElChat']) {
@@ -63,6 +72,31 @@ describe('AsistenteDeLaCarta: la hoja mientras baja el chat', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(boton).toHaveFocus()
+  })
+
+  // B-101: la hoja se cerró y, mucho después, la descarga falló: el aviso aparecía de golpe, con el fondo oscuro y el foco.
+  it('si se la cerró y después falla la descarga, no aparece ningún aviso ni se lleva el foco; el próximo toque lo intenta de nuevo', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { fallar, cargar } = chatQueFalla()
+    const { boton, alCambiar } = renderCarta(cargar)
+    await userEvent.click(boton)
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Asistente' })).getByRole('button', { name: 'Cerrar' }))
+    expect(boton).toHaveFocus()
+    const intentos = cargar.mock.calls.length
+    alCambiar.mockClear()
+
+    await act(async () => fallar())
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boton).toHaveFocus()
+    expect(alCambiar).not.toHaveBeenCalled()
+
+    // Un toque nuevo baja el chat de nuevo dos veces: al apoyar el dedo (precarga) y al armar el chat nuevo. Si no se hubiera
+    // descartado el roto, el chat viejo (con su error) no volvería a pedir nada y quedaría solo la precarga.
+    await userEvent.click(boton)
+    expect(cargar.mock.calls.length).toBeGreaterThanOrEqual(intentos + 2)
+    vi.restoreAllMocks()
   })
 
   it('cuando termina de bajar, la hoja deja su lugar al chat', async () => {

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MesaTerminadaContext } from '../../hooks/useMesaTerminada'
 import { useSessionStore } from '../../store/sessionStore'
 import { axe } from '../../test/axe'
 import { useAsistenteStore } from './asistenteStore'
@@ -166,6 +167,112 @@ describe('AsistenteDeLaCarta', () => {
     expect(input).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Enviar pregunta' })).toHaveAttribute('aria-disabled', 'true')
     expect(JSON.parse(sessionStorage.getItem(CLAVE) ?? 'null')).toEqual(conversacion)
+  })
+
+  /** Una respuesta de error del backend, con su `{ codigo, mensaje }`. */
+  const errorDelBackend = (status: number, codigo: string, mensaje = 'Texto del servidor') =>
+    new Response(JSON.stringify({ codigo, mensaje }), { status, headers: { 'content-type': 'application/json' } })
+
+  // B-100: la pregunta se vaciaba del campo y el aviso del límite por IP no la devolvía.
+  it('con el límite por IP el aviso dice cuánto esperar y la pregunta vuelve al campo, sin bloquearlo', async () => {
+    fetchFalso.mockResolvedValue(errorDelBackend(429, 'limite_ip', 'Hiciste muchas preguntas seguidas. Probá de nuevo en 7 minutos.'))
+    renderAsistente()
+    const input = await abrirElChat()
+
+    await userEvent.type(input, '¿Tienen estacionamiento?{Enter}')
+
+    const hilo = screen.getByRole('log', { name: 'Conversación con el asistente' })
+    expect(await within(hilo).findByRole('alert')).toHaveTextContent('Probá de nuevo en 7 minutos.')
+    expect(input).toHaveValue('¿Tienen estacionamiento?')
+    expect(input).not.toHaveAttribute('readonly')
+  })
+
+  it('con el límite por IP sin mensaje del servidor, el aviso es uno propio y la pregunta también vuelve al campo', async () => {
+    fetchFalso.mockResolvedValue(errorDelBackend(429, 'limite_ip', ''))
+    renderAsistente()
+    const input = await abrirElChat()
+
+    await userEvent.type(input, '¿Tienen estacionamiento?{Enter}')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Hiciste muchas preguntas seguidas. Probá de nuevo en unos minutos.')
+    expect(input).toHaveValue('¿Tienen estacionamiento?')
+  })
+
+  // B-103: un aviso que bloquea el chat por hoy o por el local no puede durar hasta recargar la página.
+  describe('un aviso que bloquea el chat (B-103)', () => {
+    it.each([
+      [503, 'no_disponible_hoy'],
+      [403, 'asistente_deshabilitado'],
+    ])('con %i %s se levanta al volver a abrir el chat: el local puede haberlo prendido o haber pasado el día', async (status, codigo) => {
+      fetchFalso.mockResolvedValueOnce(errorDelBackend(status, codigo)).mockResolvedValueOnce(respuestaEntera('Sí, hay wifi.'))
+      renderAsistente()
+      const input = await abrirElChat()
+      await userEvent.type(input, '¿Hay wifi?{Enter}')
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+      expect(input).toHaveAttribute('readonly')
+
+      await userEvent.click(screen.getByRole('button', { name: 'Cerrar el asistente' }))
+      const reabierto = await abrirElChat()
+
+      // Sin el aviso, con el campo libre y la pregunta que no se mandó otra vez a mano.
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(reabierto).not.toHaveAttribute('readonly')
+      expect(reabierto).toHaveValue('¿Hay wifi?')
+      await userEvent.click(screen.getByRole('button', { name: 'Enviar pregunta' }))
+      expect(await screen.findByText('Sí, hay wifi.')).toBeInTheDocument()
+      expect(fetchFalso).toHaveBeenCalledTimes(2)
+    })
+
+    it('el límite de la mesa, en cambio, sigue valiendo: no se levanta al reabrir', async () => {
+      fetchFalso.mockResolvedValue(errorDelBackend(429, 'limite_sesion'))
+      renderAsistente()
+      await userEvent.type(await abrirElChat(), '¿Hay wifi?{Enter}')
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: 'Cerrar el asistente' }))
+      const reabierto = await abrirElChat()
+
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      expect(reabierto).toHaveAttribute('readonly')
+    })
+  })
+
+  // B-95: el chat desaparecía al apagarse el asistente, pero la carta seguía inerte.
+  it('si el local apaga el asistente con el chat abierto, el chat se cierra y se avisa a la carta; al prenderlo no vuelve abierto', async () => {
+    const alCambiar = vi.fn()
+    const conAsistente = (habilitado: boolean) => (
+      <AsistenteDeLaCarta restauranteId="rest-1" nombreRestaurante="La Parrilla" habilitado={habilitado} conCarrito={false} onAbiertoChange={alCambiar} />
+    )
+    const { rerender } = render(conAsistente(true))
+    await abrirElChat()
+    expect(alCambiar).toHaveBeenLastCalledWith(true)
+
+    rerender(conAsistente(false))
+
+    expect(alCambiar).toHaveBeenLastCalledWith(false)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Asistente' })).not.toBeInTheDocument()
+
+    rerender(conAsistente(true))
+    expect(screen.getByRole('button', { name: 'Asistente' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  // B-102: la tarjeta de gracias (la mesa se cerró o se cobró) es otro diálogo modal: el chat, que va en el <body>, no puede seguir.
+  it('si la mesa termina con el chat abierto (aparece la tarjeta de gracias), el chat se cierra', async () => {
+    const alCambiar = vi.fn()
+    const carta = (mesaTerminada: boolean) => (
+      <MesaTerminadaContext.Provider value={mesaTerminada}>
+        <AsistenteDeLaCarta restauranteId="rest-1" nombreRestaurante="La Parrilla" habilitado conCarrito={false} onAbiertoChange={alCambiar} />
+      </MesaTerminadaContext.Provider>
+    )
+    const { rerender } = render(carta(false))
+    await abrirElChat()
+
+    rerender(carta(true))
+
+    expect(screen.queryByRole('dialog', { name: 'Asistente' })).not.toBeInTheDocument()
+    expect(alCambiar).toHaveBeenLastCalledWith(false)
   })
 
   it('al volver a un restaurante después de entrar a la carta de otro, sin abrir el chat ahí, la conversación arranca de cero', async () => {

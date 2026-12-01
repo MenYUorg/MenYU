@@ -1,5 +1,6 @@
 import type { DiscoveryRestauranteDetalle } from '@menyu/types'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { App } from './App'
 import { api, ApiError } from './services/api'
 import { reiniciarDiscoveryStore } from './store/discoveryStore'
@@ -335,6 +336,22 @@ describe('el local cierra o cobra la sesión de la mesa (accesibilidad)', () => 
       expect(pantallaDeAbajo().closest('[inert]')).not.toBeNull()
     },
   )
+
+  it('con el chat del asistente abierto, la tarjeta de gracias lo cierra: no quedan dos diálogos ni el foco atrapado en el chat', async () => {
+    usePublicMenuStore.setState({ menu: null, loading: false, error: null, errorStatus: null, cargandoDe: null })
+    vi.mocked(api.menu.publico).mockResolvedValue(crearMenu({
+      restaurante: { id: 'rest-1', nombre: 'La Parrilla', asistenteHabilitado: true },
+      categorias: [{ id: 'c1', nombre: 'Principales', orden: 1, itemsDirectos: [crearPlato({ nombre: 'Milanesa napolitana' })] }],
+    }))
+    abrirEn('/restaurante/rest-1/carta')
+    await userEvent.click(await screen.findByRole('button', { name: 'Asistente' }))
+    await screen.findByRole('textbox', { name: 'Tu pregunta' }, { timeout: 5000 })
+
+    act(() => alLlegar('sesion:cobrada')({ sesionId: 'ses-1' }))
+
+    expect(screen.getByRole('alertdialog', { name: '¡Gracias por su visita!' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Asistente' })).not.toBeInTheDocument()
+  })
 
   it('un aviso de otra sesión no abre nada', async () => {
     await abrirLaApp()

@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Spinner, useCerrarConEscape } from '@menyu/ui'
+import { useMesaTerminada } from '../../hooks/useMesaTerminada'
 import { Icono } from '../discovery/Icono'
 import { CM } from '../menu/paleta'
 import { entrarAlRestaurante } from './conversacion'
@@ -43,17 +44,37 @@ function HojaChica({ children, onCerrar }: { children: ReactNode; onCerrar: () =
   )
 }
 
-/** Si el chunk del chat no baja (sin conexión, o un deploy nuevo que lo cambió de nombre), o el chat falla al dibujarse, se
- * avisa ahí y nada más: la carta y el pedido siguen como estaban. */
-class LimiteDelChat extends Component<{ children: ReactNode; onCerrar: () => void }, { fallo: boolean }> {
+/**
+ * Si el chunk del chat no baja (sin conexión, o un deploy nuevo que lo cambió de nombre), o el chat falla al dibujarse, se
+ * avisa ahí y nada más: la carta y el pedido siguen como estaban. Si la persona ya cerró la hoja cuando falla (con una
+ * conexión lenta puede tardar mucho), no se le muestra nada ni se le lleva el foco: se descarta el chat roto y el próximo toque
+ * lo intenta de nuevo (B-101).
+ */
+class LimiteDelChat extends Component<
+  { children: ReactNode; abierto: boolean; onCerrar: () => void; onFalloSinVer: () => void },
+  { fallo: boolean }
+> {
   state = { fallo: false }
 
   static getDerivedStateFromError() {
     return { fallo: true }
   }
 
+  componentDidMount() {
+    this.descartarSiNadieLoVe()
+  }
+
+  componentDidUpdate() {
+    this.descartarSiNadieLoVe()
+  }
+
+  private descartarSiNadieLoVe() {
+    if (this.state.fallo && !this.props.abierto) this.props.onFalloSinVer()
+  }
+
   render() {
     if (!this.state.fallo) return this.props.children
+    if (!this.props.abierto) return null
     return (
       <HojaChica onCerrar={this.props.onCerrar}>
         <span style={{ color: CM.orange, display: 'inline-flex' }}>
@@ -131,6 +152,17 @@ export function AsistenteDeLaCarta({ restauranteId, nombreRestaurante, habilitad
     estuvoAbierto.current = abierto
   }, [abierto])
 
+  // Si el local apaga el asistente con el chat abierto (B-95), o la mesa termina y aparece la tarjeta de gracias (B-102), el
+  // chat se cierra y se avisa a la carta: si no, su fondo quedaba inerte para siempre, o había dos diálogos a la vez. Y al volver
+  // a prenderlo no aparece abierto.
+  const mesaTerminada = useMesaTerminada()
+  const hayQueCerrar = !habilitado || mesaTerminada
+  useEffect(() => {
+    if (!hayQueCerrar || !abierto) return
+    setAbierto(false)
+    avisarApertura.current?.(false)
+  }, [hayQueCerrar, abierto])
+
   if (!habilitado) return null
 
   const cambiarApertura = (nuevo: boolean) => {
@@ -152,6 +184,8 @@ export function AsistenteDeLaCarta({ restauranteId, nombreRestaurante, habilitad
     setChat(null)
     cerrar()
   }
+  // Falló sin que nadie lo viera (la hoja ya estaba cerrada): solo se descarta, sin avisarle nada a la carta.
+  const descartarElChat = () => setChat(null)
 
   return (
     <>
@@ -191,7 +225,7 @@ export function AsistenteDeLaCarta({ restauranteId, nombreRestaurante, habilitad
 
       {chat &&
         createPortal(
-          <LimiteDelChat onCerrar={cerrarTrasElFallo}>
+          <LimiteDelChat abierto={abierto} onCerrar={cerrarTrasElFallo} onFalloSinVer={descartarElChat}>
             <Suspense
               fallback={
                 abierto ? (
