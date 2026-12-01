@@ -160,7 +160,7 @@ describe('MercadoPagoOAuthService', () => {
 
       expect(tx.restaurante.update).toHaveBeenCalledWith({
         where: { id: 'rest-1' },
-        data: { mpAccessToken: null, mpRefreshToken: null, mpUserId: null, mpTokenExpiresAt: null },
+        data: { mpAccessToken: null, mpRefreshToken: null, mpUserId: null, mpTokenExpiresAt: null, mpDesconectadoEn: expect.any(Date) },
       })
       expect(logError).toHaveBeenCalledWith(expect.stringContaining('invalid_grant'))
     })

@@ -71,6 +71,20 @@ export class MercadoPagoOAuthService {
     return `https://auth.mercadopago.com/authorization?${params.toString()}`
   }
 
+  /** Solo el estado de la conexión: `select` explícito, sin ningún `mp_*` que sea un token. */
+  async estadoDeLaConexion(restauranteId: string): Promise<{ conectado: boolean; venceEn: string | null; desconectadoEn: string | null }> {
+    const r = await this.prisma.restaurante.findUnique({
+      where: { id: restauranteId },
+      select: { mpAccessToken: true, mpTokenExpiresAt: true, mpDesconectadoEn: true },
+    })
+    const conectado = !!r?.mpAccessToken
+    return {
+      conectado,
+      venceEn: conectado ? (r?.mpTokenExpiresAt?.toISOString() ?? null) : null,
+      desconectadoEn: conectado ? null : (r?.mpDesconectadoEn?.toISOString() ?? null),
+    }
+  }
+
   async handleCallback(code: string, state: string) {
     const { restauranteId } = this.leerState(state)
 
@@ -99,6 +113,7 @@ export class MercadoPagoOAuthService {
         mpRefreshToken: this.crypto.encrypt(data.refresh_token),
         mpUserId: String(data.user_id),
         mpTokenExpiresAt: new Date(Date.now() + data.expires_in * 1000),
+        mpDesconectadoEn: null,
       },
     })
     this.noReintentarHasta.delete(restauranteId)
@@ -176,7 +191,7 @@ export class MercadoPagoOAuthService {
           // El vendedor revocó el acceso, o el refresh token ya no sirve. Con el grant muerto, el access token también.
           await tx.restaurante.update({
             where: { id: restauranteId },
-            data: { mpAccessToken: null, mpRefreshToken: null, mpUserId: null, mpTokenExpiresAt: null },
+            data: { mpAccessToken: null, mpRefreshToken: null, mpUserId: null, mpTokenExpiresAt: null, mpDesconectadoEn: new Date() },
           })
           this.logger.error(
             `renovar token de Mercado Pago: invalid_grant, el restaurante ${restauranteId} se desconectó y tiene que reconectar`,

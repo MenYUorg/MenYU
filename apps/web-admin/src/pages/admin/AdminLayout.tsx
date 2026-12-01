@@ -25,6 +25,7 @@ import {
   MessageCircleQuestion,
   Wallet,
   ReceiptText,
+  Link2,
 } from 'lucide-react'
 
 /* ── nav structure ─────────────────────────────────────────────────────────── */
@@ -65,6 +66,7 @@ const NAV_BY_ROL: Record<RolDeAdmin, NavSection[]> = {
       items: [
         { to: '/admin/marca',     label: 'Marca y sucursales', Icon: Store },
         { to: '/admin/cajas',     label: 'Cajas',              Icon: Wallet },
+        { to: '/admin/mercado-pago', label: 'Mercado Pago',    Icon: Link2 },
         { to: '/admin/asistente', label: 'Asistente',          Icon: MessageCircleQuestion },
       ],
     },
@@ -98,6 +100,7 @@ const NAV_BY_ROL: Record<RolDeAdmin, NavSection[]> = {
       label: 'CONFIGURACIÓN',
       items: [
         { to: '/admin/cajas',     label: 'Cajas',     Icon: Wallet },
+        { to: '/admin/mercado-pago', label: 'Mercado Pago', Icon: Link2 },
         { to: '/admin/asistente', label: 'Asistente', Icon: MessageCircleQuestion },
       ],
     },
@@ -118,6 +121,7 @@ const SECTION_TITLES: Record<string, string> = {
   '/admin/marca':         'Marca y sucursales',
   '/admin/asistente':     'Asistente',
   '/admin/cajas':         'Cajas',
+  '/admin/mercado-pago':  'Mercado Pago',
   '/admin/comandas':      'Comandas',
   // También el detalle (/admin/turnos/:id): el título se busca por prefijo.
   '/admin/turnos':        'Turnos de caja',

@@ -56,6 +56,7 @@ model Restaurante {
   mpRefreshToken    String?   @map("mp_refresh_token")
   mpUserId          String?   @map("mp_user_id")
   mpTokenExpiresAt  DateTime? @map("mp_token_expires_at")
+  mpDesconectadoEn  DateTime? @map("mp_desconectado_en") @db.Timestamptz(3)
 
   @@map("restaurante")
 }
