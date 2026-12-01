@@ -29,6 +29,25 @@ describe('configurarApp', () => {
     else process.env.SWAGGER_ENABLED = swaggerAntes
   })
 
+  // B-75 de docs/calidad/revision-bugs: PostgreSQL no acepta el carácter nulo, y en la dirección llegaba hasta la base (500)
+  describe('el carácter nulo en la dirección', () => {
+    beforeEach(async () => {
+      delete process.env.SWAGGER_ENABLED
+      await levantar()
+    })
+
+    it.each(['/api/menu/%00', '/api/menu/rest-1?buscar=a%00b', '/api/mesas?restauranteId=%00'])('%s responde 400', async (ruta) => {
+      const res = await request(app.getHttpServer()).get(ruta)
+
+      expect(res.status).toBe(400)
+      expect(res.body.message).toBe('La dirección tiene caracteres no válidos')
+    })
+
+    it('una dirección común sigue andando', async () => {
+      expect((await request(app.getHttpServer()).get('/health?version=100')).status).toBe(200)
+    })
+  })
+
   describe('headers de Helmet', () => {
     beforeEach(async () => {
       delete process.env.SWAGGER_ENABLED

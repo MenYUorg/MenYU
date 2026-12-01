@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { TamanioPorcion } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { StorageService } from '../storage/storage.service'
@@ -33,6 +33,10 @@ function porcionPersonasCoherente(
   return tamanio === TamanioPorcion.PARA_N_PERSONAS ? {} : { porcionPersonas: null }
 }
 
+function exigirCantidadesCoherentes(minima: number, maxima: number): void {
+  if (minima > maxima) throw new BadRequestException('La cantidad mínima no puede ser mayor que la máxima')
+}
+
 const DETAIL_INCLUDE = {
   categoria: true,
   ingredientes: {
@@ -47,6 +51,8 @@ const DETAIL_INCLUDE = {
 
 @Injectable()
 export class ItemsService {
+  private readonly logger = new Logger(ItemsService.name)
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
@@ -121,7 +127,9 @@ export class ItemsService {
     const path = `${item.restauranteId}/${id}`
     const url = await this.storage.uploadFile(IMAGEN_BUCKET, path, file.buffer, file.mimetype)
 
-    const updated = await this.prisma.itemMenu.update({ where: { id }, data: { imagenUrl: url }, include: DETAIL_INCLUDE })
+    // El archivo se pisa siempre en el mismo path: la versión en la URL evita que se siga viendo la foto anterior (B-74)
+    const imagenUrl = `${url}?v=${Date.now()}`
+    const updated = await this.prisma.itemMenu.update({ where: { id }, data: { imagenUrl }, include: DETAIL_INCLUDE })
     this.gateway.emitMenuUpdated(item.restauranteId)
     return this.serializeItem(updated)
   }
@@ -201,8 +209,30 @@ export class ItemsService {
       )
     }
 
-    await this.prisma.itemMenu.delete({ where: { id } })
+    const modificaciones = await this.prisma.pedidoItemMod.count({ where: { itemIngrediente: { itemId: id } } })
+    if (modificaciones > 0) {
+      throw new ConflictException(
+        'No se puede eliminar: sus ingredientes figuran en pedidos anteriores. Marcalo como no disponible en su lugar.',
+      )
+    }
+
+    // Lo que cuelga del plato se borra con él: sin esto la base rechazaba el borrado con un 500 (B-65)
+    await this.prisma.$transaction([
+      this.prisma.itemIngrediente.deleteMany({ where: { itemId: id } }),
+      this.prisma.itemClasificacion.deleteMany({ where: { itemId: id } }),
+      this.prisma.menuItem.deleteMany({ where: { itemId: id } }),
+      this.prisma.itemMenu.delete({ where: { id } }),
+    ])
     this.gateway.emitMenuUpdated(item.restauranteId)
+
+    // El plato ya no está: si la foto no se puede borrar, queda el archivo suelto y se avisa en el log
+    if (item.imagenUrl) {
+      try {
+        await this.storage.deleteFile(IMAGEN_BUCKET, `${item.restauranteId}/${id}`)
+      } catch (error) {
+        this.logger.warn(`No se pudo borrar la foto del plato ${id}: ${String(error)}`)
+      }
+    }
   }
 
   // ── Ingredientes del ítem ──────────────────────────────────────────────
@@ -216,6 +246,8 @@ export class ItemsService {
       where: { itemId, ingredienteId: dto.ingredienteId },
     })
     if (yaAsociado) throw new ConflictException('Ese ingrediente ya está asociado a este ítem')
+    // Sin mandarlas, la base pone 0 y 1
+    exigirCantidadesCoherentes(dto.cantidadMin ?? 0, dto.cantidadMax ?? 1)
 
     await this.prisma.itemIngrediente.create({ data: { itemId, ...dto } })
     this.gateway.emitMenuUpdated(item.restauranteId)
@@ -227,6 +259,11 @@ export class ItemsService {
   async updateIngrediente(itemId: string, id: string, dto: UpdateIngredienteItemDto, usuario: UsuarioAutenticado) {
     const itemIngrediente = await this.getItemIngredienteOrThrow(id, itemId)
     await this.acceso.exigirRol(usuario.id, itemIngrediente.item.restauranteId, ADMINISTRACION)
+
+    // Solo si cambia alguna de las dos: así un dato anterior incoherente no impide editar lo demás
+    if (dto.cantidadMin !== undefined || dto.cantidadMax !== undefined) {
+      exigirCantidadesCoherentes(dto.cantidadMin ?? itemIngrediente.cantidadMin, dto.cantidadMax ?? itemIngrediente.cantidadMax)
+    }
 
     await this.prisma.itemIngrediente.update({ where: { id }, data: dto })
     this.gateway.emitMenuUpdated(itemIngrediente.item.restauranteId)

@@ -5,16 +5,16 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
-  IsNotEmpty,
   IsNumber,
   IsOptional,
-  IsString,
   IsUUID,
   Max,
   Min,
 } from 'class-validator'
-import { TextoOpcional } from '../../common/texto-libre'
+import { TextoObligatorio, TextoOpcional } from '../../common/texto-libre'
 import { EsMontoEnPesos } from '../../common/es-monto-en-pesos'
+import { SiViene } from '../../common/si-viene'
+import { MAX_DESCRIPCION_PLATO, MAX_NOMBRE_PLATO, MAX_PRECIO } from '../../common/topes-de-la-carta'
 
 // Topes de los datos para el asistente: van al prompt en cada pregunta, así que también acotan el contexto.
 const MAX_PORCION_PERSONAS = 100
@@ -25,22 +25,21 @@ const MAX_INFO_ADICIONAL = 500
 
 export class UpdateItemDto {
   @ApiPropertyOptional({ example: 'Milanesa napolitana' })
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @SiViene()
+  @TextoObligatorio(MAX_NOMBRE_PLATO)
   nombre?: string
 
   @ApiPropertyOptional({ example: 1600.00 })
-  @IsOptional()
+  @SiViene()
   @IsNumber()
   @EsMontoEnPesos()
   @Min(0)
+  @Max(MAX_PRECIO, { message: 'El precio es demasiado alto' })
   precioBase?: number
 
   @ApiPropertyOptional({ example: 'Descripción actualizada' })
-  @IsOptional()
-  @IsString()
-  descripcion?: string
+  @TextoOpcional(MAX_DESCRIPCION_PLATO)
+  descripcion?: string | null
 
   @ApiPropertyOptional({ example: 'uuid-de-la-categoria' })
   @IsOptional()
@@ -53,7 +52,7 @@ export class UpdateItemDto {
   comandaId?: string | null
 
   @ApiPropertyOptional({ example: false })
-  @IsOptional()
+  @SiViene()
   @IsBoolean()
   disponible?: boolean
 

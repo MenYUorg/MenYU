@@ -8,7 +8,7 @@ export class CrearInvitacionDto {
   // Supabase guarda el email en minúscula: así se compara igual con Usuario y Mozo.
   @ApiProperty({ example: 'carlos@restaurante.com' })
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
-  @IsEmail()
+  @IsEmail({}, { message: 'El email no es válido' })
   email!: string
 
   @ApiProperty({ example: 'Carlos Gómez' })

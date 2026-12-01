@@ -1,14 +1,16 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator'
+import { IsIn, IsUUID } from 'class-validator'
+import { SiViene } from '../../common/si-viene'
+import { TextoObligatorio } from '../../common/texto-libre'
+import { MAX_NUMERO_MESA } from '../../common/topes-de-la-carta'
 
 export class CreateMesaDto {
-  @IsString()
-  @IsNotEmpty()
+  @TextoObligatorio(MAX_NUMERO_MESA)
   numero!: string
 
   @IsUUID()
   restauranteId!: string
 
-  @IsOptional()
+  @SiViene()
   @IsIn(['libre', 'ocupada', 'reservada'])
   estado?: string
 }

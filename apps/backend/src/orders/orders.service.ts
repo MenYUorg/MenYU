@@ -11,6 +11,7 @@ import { CreateOrderDto } from './dto/create-order.dto'
 import { precioVigente } from '../items/descuento.util'
 import { exigirModificacionesSinRepetir, extraDeLaModificacion } from '../common/modificaciones-de-pedido'
 import { sumarMontos } from '../common/montos'
+import { exigirRestauranteDisponible, SELECT_DISPONIBILIDAD } from '../common/restaurante-disponible'
 
 @Injectable()
 export class OrdersService {
@@ -25,10 +26,15 @@ export class OrdersService {
 
     const { sesionId, mesaId, restauranteId, sub: clienteId } = payload
 
-    const sesion = await this.prisma.sesionMesa.findUnique({ where: { id: sesionId } })
+    const sesion = await this.prisma.sesionMesa.findUnique({
+      where: { id: sesionId },
+      include: { mesa: { select: { restaurante: { select: SELECT_DISPONIBILIDAD } } } },
+    })
     if (!sesion || sesion.estado !== 'activa') {
       throw new BadRequestException('Sesión no activa')
     }
+    // Con el local dado de baja la mesa solo puede pagar: el personal ya no tiene acceso y nadie vería el pedido (B-69)
+    exigirRestauranteDisponible(sesion.mesa.restaurante)
 
     const itemIds = dto.items.map((i) => i.itemMenuId)
     // Solo lo disponible, como la carta pública: un plato dado de baja no se puede pedir con un carrito viejo.

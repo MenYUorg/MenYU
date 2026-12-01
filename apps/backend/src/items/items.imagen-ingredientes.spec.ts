@@ -11,10 +11,13 @@ import { ItemsService } from './items.service'
 // membresías de CUENTAS). Los descuentos están en items.service.spec.
 const prisma = {
   itemMenu: { findUnique: jest.fn(), update: jest.fn(), delete: jest.fn() },
-  itemIngrediente: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
+  itemIngrediente: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn(), deleteMany: jest.fn() },
   ingrediente: { findUnique: jest.fn() },
   pedidoItem: { count: jest.fn() },
   pedidoItemMod: { count: jest.fn() },
+  itemClasificacion: { deleteMany: jest.fn() },
+  menuItem: { deleteMany: jest.fn() },
+  $transaction: jest.fn((operaciones: Promise<unknown>[]) => Promise.all(operaciones)),
 }
 const storage = { uploadFile: jest.fn(), deleteFile: jest.fn() }
 const gateway = { emitMenuUpdated: jest.fn() }
@@ -98,16 +101,32 @@ describe('ItemsService: imagen, borrado e ingredientes', () => {
   })
 
   describe('imagen', () => {
-    it('sube la imagen a restaurante/ítem y guarda la URL', async () => {
+    it('sube la imagen a restaurante/ítem y guarda la URL con una versión', async () => {
       storage.uploadFile.mockResolvedValue('https://storage.test/menu-items/x')
 
       const item = await service.uploadImagen('item-1', ARCHIVO, OWNER)
 
       expect(storage.uploadFile).toHaveBeenCalledWith('menu-items', `${REST}/item-1`, ARCHIVO.buffer, 'image/png')
+      const conVersion = expect.stringMatching(/^https:\/\/storage\.test\/menu-items\/x\?v=\d+$/)
       expect(prisma.itemMenu.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: 'item-1' }, data: { imagenUrl: 'https://storage.test/menu-items/x' } }),
+        expect.objectContaining({ where: { id: 'item-1' }, data: { imagenUrl: conVersion } }),
       )
-      expect(item).toMatchObject({ imagenUrl: 'https://storage.test/menu-items/x', esRecomendado: false, precioVigente: 1000 })
+      expect(item).toMatchObject({ imagenUrl: conVersion, esRecomendado: false, precioVigente: 1000 })
+    })
+
+    // B-74 de docs/calidad/revision-bugs: el archivo se pisa en el mismo path y se seguía viendo la foto anterior
+    it('cada subida deja una dirección distinta', async () => {
+      storage.uploadFile.mockResolvedValue('https://storage.test/menu-items/x')
+      jest.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000)
+
+      const primera = await service.uploadImagen('item-1', ARCHIVO, OWNER)
+      const segunda = await service.uploadImagen('item-1', ARCHIVO, OWNER)
+
+      expect([primera.imagenUrl, segunda.imagenUrl]).toEqual([
+        'https://storage.test/menu-items/x?v=1000',
+        'https://storage.test/menu-items/x?v=2000',
+      ])
+      jest.restoreAllMocks()
     })
 
     it('quitarla borra el archivo y deja la URL en null', async () => {
@@ -133,6 +152,64 @@ describe('ItemsService: imagen, borrado e ingredientes', () => {
         new ConflictException('No se puede eliminar: el ítem aparece en 3 pedido(s). Marcarlo como no disponible en su lugar.'),
       )
       expect(prisma.itemMenu.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  // B-65 de docs/calidad/revision-bugs: lo que cuelga del plato se borra con él
+  describe('remove: lo que cuelga del plato', () => {
+    const CON_FOTO = { ...ITEM, imagenUrl: 'https://storage.test/x?v=1' }
+
+    it('borra sus ingredientes, clasificaciones y menús, y el archivo de la foto', async () => {
+      prisma.itemMenu.findUnique.mockResolvedValue(CON_FOTO)
+      storage.deleteFile.mockResolvedValue(undefined)
+
+      await service.remove('item-1', OWNER)
+
+      for (const modelo of [prisma.itemIngrediente, prisma.itemClasificacion, prisma.menuItem]) {
+        expect(modelo.deleteMany).toHaveBeenCalledWith({ where: { itemId: 'item-1' } })
+      }
+      expect(storage.deleteFile).toHaveBeenCalledWith('menu-items', `${REST}/item-1`)
+    })
+
+    it('si la foto no se puede borrar, el plato se borra igual', async () => {
+      prisma.itemMenu.findUnique.mockResolvedValue(CON_FOTO)
+      storage.deleteFile.mockRejectedValue(new Error('sin Storage'))
+
+      await expect(service.remove('item-1', OWNER)).resolves.toBeUndefined()
+      expect(gateway.emitMenuUpdated).toHaveBeenCalledWith(REST)
+    })
+
+    it('si sus ingredientes figuran en pedidos anteriores responde 409 y no borra nada', async () => {
+      prisma.pedidoItemMod.count.mockResolvedValue(1)
+
+      await expect(service.remove('item-1', OWNER)).rejects.toThrow(ConflictException)
+      expect(prisma.itemMenu.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  // B-77: la cantidad mínima no puede superar a la máxima
+  describe('cantidades de un ingrediente', () => {
+    const MENSAJE = new BadRequestException('La cantidad mínima no puede ser mayor que la máxima')
+
+    it('al agregarlo, contra lo que pone la base si no viene', async () => {
+      prisma.ingrediente.findUnique.mockResolvedValue({ id: 'ing-1', restauranteId: REST })
+      prisma.itemIngrediente.findFirst.mockResolvedValue(null)
+      const dto = { ingredienteId: 'ing-1', esOriginal: true, cantidad: 1 }
+
+      await expect(service.addIngrediente('item-1', { ...dto, cantidadMin: 2 }, OWNER)).rejects.toThrow(MENSAJE)
+      await expect(service.addIngrediente('item-1', { ...dto, cantidadMin: 5, cantidadMax: 1 }, OWNER)).rejects.toThrow(MENSAJE)
+      expect(prisma.itemIngrediente.create).not.toHaveBeenCalled()
+    })
+
+    it('al cambiar una sola, contra la guardada', async () => {
+      prisma.itemIngrediente.findUnique.mockResolvedValue({ id: 'ii-1', itemId: 'item-1', item: ITEM, cantidadMin: 2, cantidadMax: 3 })
+
+      await expect(service.updateIngrediente('item-1', 'ii-1', { cantidadMin: 4 }, OWNER)).rejects.toThrow(MENSAJE)
+      await expect(service.updateIngrediente('item-1', 'ii-1', { cantidadMax: 1 }, OWNER)).rejects.toThrow(MENSAJE)
+      expect(prisma.itemIngrediente.update).not.toHaveBeenCalled()
+
+      await service.updateIngrediente('item-1', 'ii-1', { cantidadMax: 2 }, OWNER)
+      expect(prisma.itemIngrediente.update).toHaveBeenCalled()
     })
   })
 

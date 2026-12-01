@@ -3,9 +3,16 @@ import { ReportesService } from './reportes.service'
 
 const DESDE = '2026-10-01'
 const HASTA = '2026-10-17'
+const RANGO = { gte: new Date('2026-10-01T03:00:00.000Z'), lte: new Date('2026-10-18T02:59:59.999Z') }
 
-/** Los valores interpolados en la última llamada a $queryRaw (la plantilla SQL es el primer argumento). */
-const valoresDelQuery = (prisma: PrismaMock) => prisma.$queryRaw.mock.calls[prisma.$queryRaw.mock.calls.length - 1].slice(1)
+/**
+ * Los valores interpolados en la última llamada a $queryRaw (la plantilla SQL es el primer argumento), sin los pedazos de
+ * SQL que comparten las consultas: esos se prueban contra la base (reportes.e2e-spec).
+ */
+const valoresDelQuery = (prisma: PrismaMock) =>
+  prisma.$queryRaw.mock.calls[prisma.$queryRaw.mock.calls.length - 1]
+    .slice(1)
+    .filter((valor: unknown) => !(typeof valor === 'object' && valor !== null && 'strings' in valor))
 
 describe('ReportesService', () => {
   let prisma: PrismaMock
@@ -17,12 +24,13 @@ describe('ReportesService', () => {
   })
 
   describe('ventasHoy', () => {
-    it('suma precio × cantidad, cuenta pedidos distintos y redondea a centavos', async () => {
+    it('suma precio × cantidad vigente, exacto al centavo, y no cuenta un pedido que quedó en cero', async () => {
       // Arrange
       prisma.pedidoItem.findMany.mockResolvedValue([
-        { cantidad: 2, precioUnitario: '1000.105', pedidoId: 'p1' },
-        { cantidad: 1, precioUnitario: '500', pedidoId: 'p1' },
-        { cantidad: 3, precioUnitario: '100', pedidoId: 'p2' },
+        { cantidad: 2, cantidadEditada: null, precioUnitario: '1000.10', pedidoId: 'p1' },
+        { cantidad: 1, cantidadEditada: null, precioUnitario: '500', pedidoId: 'p1' },
+        { cantidad: 5, cantidadEditada: 3, precioUnitario: '100', pedidoId: 'p2' },
+        { cantidad: 4, cantidadEditada: 0, precioUnitario: '900', pedidoId: 'p3' },
       ])
       prisma.sesionMesa.count.mockResolvedValue(2)
       prisma.$queryRaw.mockResolvedValue([{ ticket_promedio: '1400.456' }])
@@ -31,7 +39,7 @@ describe('ReportesService', () => {
       const resumen = await service.ventasHoy('rest-1', DESDE, HASTA)
 
       // Assert
-      expect(resumen).toEqual({ total: 2800.21, cantidadPedidos: 2, ticketPromedio: 1400.46, cantidadSesiones: 2 })
+      expect(resumen).toEqual({ total: 2800.2, cantidadPedidos: 2, ticketPromedio: 1400.46, cantidadSesiones: 2 })
     })
 
     it('sin sesiones cerradas el ticket promedio es 0', async () => {
@@ -59,8 +67,9 @@ describe('ReportesService', () => {
       // Assert
       const { where } = prisma.pedidoItem.findMany.mock.calls[0][0]
       expect(where.pedido).toEqual({
-        createdAt: { gte: new Date('2026-10-01T00:00:00.000Z'), lte: new Date('2026-10-17T23:59:59.999Z') },
+        createdAt: RANGO,
         mesa: { restauranteId: 'rest-1' },
+        estado: { notIn: ['cancelado', 'anulado'] },
       })
       expect(prisma.sesionMesa.count.mock.calls[0][0].where).toMatchObject({ estado: 'cerrada', mesa: { restauranteId: 'rest-1' } })
     })
@@ -99,7 +108,7 @@ describe('ReportesService', () => {
         { hora: 12, total: 15300.5 },
         { hora: 21, total: 980 },
       ])
-      expect(valoresDelQuery(prisma)).toEqual(['rest-1', new Date('2026-10-01T00:00:00.000Z'), new Date('2026-10-17T23:59:59.999Z')])
+      expect(valoresDelQuery(prisma)).toEqual(['rest-1', RANGO.gte, RANGO.lte])
     })
 
     it('topItems mapea las columnas, respeta el límite y conserva la categoría (o null)', async () => {

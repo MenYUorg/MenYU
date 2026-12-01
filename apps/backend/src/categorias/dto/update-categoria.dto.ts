@@ -1,16 +1,19 @@
 import { ApiPropertyOptional } from '@nestjs/swagger'
-import { IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator'
+import { IsInt, Max, Min } from 'class-validator'
+import { SiViene } from '../../common/si-viene'
+import { TextoObligatorio } from '../../common/texto-libre'
+import { MAX_NOMBRE_CATEGORIA, MAX_ORDEN } from '../../common/topes-de-la-carta'
 
 export class UpdateCategoriaDto {
   @ApiPropertyOptional({ example: 'Platos principales' })
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @SiViene()
+  @TextoObligatorio(MAX_NOMBRE_CATEGORIA)
   nombre?: string
 
   @ApiPropertyOptional({ example: 2 })
-  @IsOptional()
+  @SiViene()
   @IsInt()
   @Min(0)
+  @Max(MAX_ORDEN)
   orden?: number
 }

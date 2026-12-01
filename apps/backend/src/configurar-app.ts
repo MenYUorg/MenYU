@@ -2,6 +2,7 @@ import { RequestMethod, ValidationPipe } from '@nestjs/common'
 import { NestExpressApplication } from '@nestjs/platform-express'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
 import helmet from 'helmet'
+import { rechazarCaracterNuloEnLaDireccion } from './common/direccion-sin-caracter-nulo'
 import { isAllowedOrigin } from './common/is-allowed-origin'
 import { saltosDeProxy } from './common/trust-proxy'
 
@@ -32,6 +33,8 @@ export function configurarApp(app: NestExpressApplication): void {
     // Para que el JS de los frontends pueda leer el id de correlación de la respuesta (logging/configuracion-de-logs.ts).
     exposedHeaders: ['x-request-id'],
   })
+  // Después de CORS, para que las apps puedan leer el 400; antes que las rutas y sus guards.
+  app.use(rechazarCaracterNuloEnLaDireccion)
   app.setGlobalPrefix('api', { exclude: [{ path: 'health', method: RequestMethod.GET }] })
   app.useGlobalPipes(pipeDeValidacion())
 
