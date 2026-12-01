@@ -11,6 +11,7 @@ import type { SesionActivaRico, WaiterCallRico } from '../../services/api'
 import { PageHeader } from '../../components/PageHeader'
 import { AvisoDeMesasFiltradas } from '../../components/AvisoDeMesasFiltradas'
 import { useCajasAbiertas } from '../../store/cajasStore'
+import { vigilarConexion } from '../../utils/conexion'
 
 function getInitials(name?: string): string {
   if (!name) return '?'
@@ -182,7 +183,7 @@ function PedidoSesionCard({ pedido }: { pedido: SesionActivaRico['pedidos'][0] }
       </div>
       {pedido.items.map((item) => (
         <div key={item.id} style={{ fontSize: 13, color: '#374151', marginBottom: 2 }}>
-          {item.cantidad}× {item.itemNombre}
+          {item.cantidadEditada ?? item.cantidad}× {item.itemNombre}
           {item.modificaciones.length > 0 && (
             <div style={{ paddingLeft: 12 }}>
               {item.modificaciones.map((mod, i) => (
@@ -225,8 +226,14 @@ export function MesasPage() {
 
   const mesasRef    = useRef<Mesa[]>([])
   const sesionesRef = useRef<Map<string, SesionActivaRico>>(new Map())
+  const mesaSeleccionadaRef = useRef<Mesa | null>(null)
+  // La mesa que ya se abrió por `?mesaId`: la lista se vuelve a pedir y no tiene que reabrirla después de volver a la grilla
+  const mesaDeLaUrlAbierta = useRef<string | null>(null)
+  // Cada lectura de las mesas lleva un número: si dos se cruzan, la respuesta de la anterior se descarta
+  const ultimaLectura = useRef(0)
   useEffect(() => { mesasRef.current = mesas },       [mesas])
   useEffect(() => { sesionesRef.current = sesiones }, [sesiones])
+  useEffect(() => { mesaSeleccionadaRef.current = mesaSeleccionada }, [mesaSeleccionada])
 
   const cargarSesiones = useCallback(async (ocupadas: Mesa[]) => {
     if (ocupadas.length === 0) return
@@ -244,16 +251,54 @@ export function MesasPage() {
 
   const cargarMesas = useCallback(async () => {
     if (!restauranteId) return
+    const lectura = ++ultimaLectura.current
     setLoading(true); setError(null)
     try {
       const data = await api.mesas.getAll(restauranteId)
+      if (lectura !== ultimaLectura.current) return
       setMesas(data)
       mesasRef.current = data
       await cargarSesiones(data.filter((m) => m.estado === 'ocupada'))
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error al cargar mesas')
+      if (lectura === ultimaLectura.current) setError(e instanceof Error ? e.message : 'Error al cargar mesas')
     } finally {
-      setLoading(false)
+      if (lectura === ultimaLectura.current) setLoading(false)
+    }
+  }, [restauranteId, cargarSesiones])
+
+  // Las mesas de nuevo, sin el "Cargando mesas...": para lo que cambia con la pantalla abierta (una mesa que se abre, el sondeo
+  // y la vuelta de un corte, B-26 y B-27). Si falla queda lo que se veía y lo reintenta el próximo sondeo.
+  const refrescarMesas = useCallback(async () => {
+    if (!restauranteId) return
+    const lectura = ++ultimaLectura.current
+    try {
+      const data = await api.mesas.getAll(restauranteId)
+      if (lectura !== ultimaLectura.current) return
+      setMesas(data)
+      mesasRef.current = data
+      setError(null)
+      const ocupadas = data.filter((m) => m.estado === 'ocupada')
+      setSesiones((prev) => new Map([...prev].filter(([mesaId]) => ocupadas.some((m) => m.id === mesaId))))
+      // El detalle abierto sigue a su mesa: si cambió de estado, deja de mostrar lo de antes
+      const abierta = mesaSeleccionadaRef.current
+      const ahora = abierta ? data.find((m) => m.id === abierta.id) : undefined
+      if (abierta && ahora && ahora.estado !== abierta.estado) {
+        setMesaSeleccionada(ahora)
+        setSesionDetalle(null)
+        if (ahora.estado === 'ocupada') {
+          const detalle = await api.sesiones.getActiva(ahora.id)
+          if (mesaSeleccionadaRef.current?.id === ahora.id) setSesionDetalle(detalle)
+        }
+      }
+      await cargarSesiones(ocupadas)
+    } catch (e) {
+      // Queda lo que se veía; solo si todavía no había nada se dice el error
+      if (lectura === ultimaLectura.current && mesasRef.current.length === 0) {
+        setError(e instanceof Error ? e.message : 'Error al cargar mesas')
+      }
+    } finally {
+      // Si esta lectura le ganó a la primera, la carga termina acá
+      if (lectura === ultimaLectura.current) setLoading(false)
     }
   }, [restauranteId, cargarSesiones])
 
@@ -276,12 +321,11 @@ export function MesasPage() {
   useEffect(() => {
     if (!restauranteId) return
     const id = setInterval(() => {
-      const ocupadas = mesasRef.current.filter((m) => m.estado === 'ocupada')
-      if (ocupadas.length > 0) void cargarSesiones(ocupadas)
+      void refrescarMesas()
       void cargarLlamados()
     }, 30_000)
     return () => clearInterval(id)
-  }, [restauranteId, cargarSesiones, cargarLlamados])
+  }, [restauranteId, refrescarMesas, cargarLlamados])
 
   // WebSocket
   useEffect(() => {
@@ -291,8 +335,19 @@ export function MesasPage() {
     socket.on('connect', () => {
       socket.emit('mozo:join', { restauranteId })
     })
+    // Lo que pasó durante un corte no vuelve a llegar: se pide de nuevo
+    const dejarDeVigilar = vigilarConexion(socket, () => {
+      void refrescarMesas()
+      void cargarLlamados()
+    })
     socket.on('waiter:called', () => {
       void cargarLlamados()
+    })
+    socket.on('waiter:attended', () => {
+      void cargarLlamados()
+    })
+    socket.on('sesion:abierta', () => {
+      void refrescarMesas()
     })
     const onSesionCerrada = ({ sesionId }: { sesionId: string }) => {
       setMesas((prev) => prev.map((m) => {
@@ -311,9 +366,14 @@ export function MesasPage() {
       setSesionDetalle((actual) => (actual?.sesionId === sesionId ? null : actual))
     }
     socket.on('sesion:cerrada', onSesionCerrada)
+    // Cobrar la mesa también la libera, y avisa con otro evento
+    socket.on('sesion:cobrada', onSesionCerrada)
     socket.on('session:closed', onSesionCerrada)
-    return () => { socket.disconnect() }
-  }, [restauranteId, cargarLlamados])
+    return () => {
+      dejarDeVigilar()
+      socket.disconnect()
+    }
+  }, [restauranteId, cargarLlamados, refrescarMesas])
 
   const mesasConLlamado = useMemo(
     () => new Set(llamados.map((l) => l.sesion.mesa.numero)),
@@ -354,9 +414,11 @@ export function MesasPage() {
 
   useEffect(() => {
     const mesaIdParam = searchParams.get('mesaId')
-    if (!mesaIdParam || mesas.length === 0 || mesaSeleccionada) return
+    if (!mesaIdParam || mesas.length === 0 || mesaSeleccionada || mesaDeLaUrlAbierta.current === mesaIdParam) return
     const mesa = mesas.find((m) => m.id === mesaIdParam)
-    if (mesa) void handleSeleccionarMesa(mesa)
+    if (!mesa) return
+    mesaDeLaUrlAbierta.current = mesaIdParam
+    void handleSeleccionarMesa(mesa)
   }, [mesas, searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Vista B ──────────────────────────────────────────────────────────────────

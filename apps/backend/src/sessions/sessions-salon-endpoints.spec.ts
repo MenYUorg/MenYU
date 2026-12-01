@@ -88,6 +88,20 @@ describe('endpoints de sesiones del salón', () => {
       expect(sesiones.registrarCobro).toHaveBeenCalledWith('sesion-1', { metodoPago: 'efectivo', mozoId: 'mozo-7' }, CUENTAS.GERENTE)
     })
 
+    // B-47: el nombre de quien cobró sale de la cuenta, no se escribe a mano
+    it('PATCH /sessions/:id/cobro descarta "cobradoPorNombre" y limita la referencia externa', async () => {
+      const body = { metodoPago: 'efectivo', cobradoPorNombre: 'Otra Persona', referenciaExterna: 'cupón 123' }
+
+      const res = await api.pedir('patch', '/sessions/ses-1/cobro', { cuenta: CUENTAS.MOZO, body })
+
+      expect(res.status).toBe(200)
+      expect(sesiones.registrarCobro.mock.calls[0][1]).toEqual({ metodoPago: 'efectivo', referenciaExterna: 'cupón 123' })
+      sesiones.registrarCobro.mockClear()
+      const larga = await api.pedir('patch', '/sessions/ses-1/cobro', { cuenta: CUENTAS.MOZO, body: { metodoPago: 'efectivo', referenciaExterna: 'x'.repeat(101) } })
+      expect(larga.status).toBe(400)
+      expect(sesiones.registrarCobro).not.toHaveBeenCalled()
+    })
+
     describe('PATCH /sessions/:id/cobro: la caja y la propina (#358)', () => {
       const CAJA_ID = '6f1c2a40-7777-4a1b-9c3d-000000000001'
 

@@ -51,6 +51,9 @@ const SALA = {
   menu: (restauranteId: string) => `menu:${restauranteId}`,
 }
 
+/** Los rechazos de un mismo socket que se registran: de ahí en más se avisa una vez y se callan (B-34: inundaban los logs). */
+const RECHAZOS_REGISTRADOS_POR_SOCKET = 5
+
 /** Lo que sale del payload de un join sin confiar en su forma. */
 function restauranteDelPayload(data: unknown): unknown {
   return typeof data === 'object' && data !== null ? (data as { restauranteId?: unknown }).restauranteId : undefined
@@ -128,18 +131,44 @@ export class MenyuGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
     const restauranteId = restauranteDelPayload(data)
     if (!esIdDeRestaurante(restauranteId)) return this.rechazar(client, 'session:join', restauranteId, 'restaurante-invalido')
-    void client.join(SALA.menu(restauranteId))
+    // Una sola sala de carta por socket: sin sesión, cada join sumaba otra y la memoria crecía sin tope (B-34).
+    const carta = SALA.menu(restauranteId)
+    for (const sala of client.rooms) {
+      if (sala.startsWith(SALA.menu('')) && sala !== carta) void client.leave(sala)
+    }
+    void client.join(carta)
     return { ok: true, sesion: false }
   }
 
-  emitOrderNew(restauranteId: string, pedido: unknown) {
-    this.server.to([SALA.salon(restauranteId), SALA.cocina(restauranteId)]).emit('order:new', pedido)
+  /** Al salón, a la cocina y a la mesa del pedido: así los demás comensales lo ven en "Mis pedidos" sin recargar (B-33). */
+  emitOrderNew(restauranteId: string, pedido: { id?: string; sesionId?: string | null }) {
+    const salas = [SALA.salon(restauranteId), SALA.cocina(restauranteId)]
+    if (pedido.sesionId) salas.push(SALA.sesion(pedido.sesionId))
+    this.server.to(salas).emit('order:new', pedido)
+  }
+
+  /** Otro mozo atendió un llamado: los paneles del salón sacan esa tarjeta (B-32). */
+  emitLlamadoAtendido(restauranteId: string, data: { llamadoId: string; sesionId: string }) {
+    this.server.to(SALA.salon(restauranteId)).emit('waiter:attended', data)
+  }
+
+  /** Se abrió una mesa: las pantallas de mesas del salón la muestran ocupada (B-27). */
+  emitSesionAbierta(restauranteId: string, data: { sesionId: string; mesaId: string }) {
+    this.server.to(SALA.salon(restauranteId)).emit('sesion:abierta', data)
   }
 
   emitOrderUpdated(restauranteId: string, pedido: { sesionId?: string | null }) {
     const salas = [SALA.salon(restauranteId), SALA.cocina(restauranteId)]
     if (pedido.sesionId) salas.push(SALA.sesion(pedido.sesionId))
     this.server.to(salas).emit('order:updated', pedido)
+  }
+
+  /**
+   * Solo a la mesa del pedido, no al personal: para avisarle al comensal que le editaron el pedido (cantidades o anulación) sin
+   * que el personal reciba el mismo cambio dos veces. El pedido va SIN `ediciones` (la justificación y el editor son del personal).
+   */
+  emitOrderUpdatedToSesion(sesionId: string, pedido: unknown) {
+    this.server.to(SALA.sesion(sesionId)).emit('order:updated', pedido)
   }
 
   emitOrderEdited(restauranteId: string, pedido: unknown) {
@@ -243,7 +272,13 @@ export class MenyuGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   }
 
   private rechazar(client: Socket, evento: string, restauranteId: unknown, motivo: MotivoDeRechazo): RespuestaDelJoin {
-    this.logger.warn(`join rechazado: socket ${client.id}, ${evento}, restaurante ${paraElLog(restauranteId)}, motivo ${motivo}`)
+    const rechazos = ((client.data.rechazos as number | undefined) ?? 0) + 1
+    client.data.rechazos = rechazos
+    if (rechazos <= RECHAZOS_REGISTRADOS_POR_SOCKET) {
+      this.logger.warn(`join rechazado: socket ${client.id}, ${evento}, restaurante ${paraElLog(restauranteId)}, motivo ${motivo}`)
+    } else if (rechazos === RECHAZOS_REGISTRADOS_POR_SOCKET + 1) {
+      this.logger.warn(`join rechazado: socket ${client.id}, demasiados rechazos: no se registran más`)
+    }
     return NO_AUTORIZADO
   }
 

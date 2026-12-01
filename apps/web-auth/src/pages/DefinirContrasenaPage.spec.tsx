@@ -2,8 +2,9 @@ import { obtenerPerfil } from '@menyu/auth-client'
 import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { irA } from '../lib/navegar'
+import { recordarVuelta } from '../lib/vuelta'
 import { FUTURO_ROUTER } from '../test/router'
 import { crearSupabaseSimulado, PERFIL_MOZO, sesion } from '../test/supabaseSimulado'
 import { DefinirContrasenaPage } from './DefinirContrasenaPage'
@@ -118,5 +119,45 @@ describe('DefinirContrasenaPage (recuperación)', () => {
 
     expect(screen.getByText('Elegí una contraseña nueva')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Continuar con Google' })).not.toBeInTheDocument()
+  })
+})
+
+// B-55: el link del mail no trae el `redirect`: un cliente que recuperaba la contraseña terminaba en "Tu cuenta no tiene acceso"
+describe('después de recuperar la contraseña se vuelve adonde se estaba (B-55)', () => {
+  const CARTA = 'https://mesa.menyu-app.com/restaurante/r-1'
+  afterEach(() => vi.useRealTimers())
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    cliente.actual = crearSupabaseSimulado()
+    const auth = cliente.actual.auth
+    auth.verifyOtp.mockResolvedValue({ data: { user: sesion('cliente@gmail.com').user, session: sesion('cliente@gmail.com') }, error: null })
+    auth.updateUser.mockResolvedValue({ data: { user: sesion('cliente@gmail.com').user }, error: null })
+    auth.getSession.mockResolvedValue({ data: { session: sesion('cliente@gmail.com') } })
+    vi.mocked(obtenerPerfil).mockResolvedValue({ tipo: 'sin-acceso' })
+  })
+
+  it('la cuenta que lo pidió desde la carta vuelve a la carta', async () => {
+    recordarVuelta('Cliente@gmail.com', CARTA)
+    renderizar('/restablecer-contrasena?token_hash=hash-5&type=recovery')
+
+    await guardar('una-contrasena')
+
+    expect(irA).toHaveBeenCalledWith(CARTA)
+  })
+
+  it.each([
+    ['el pedido fue de otro email', () => recordarVuelta('otra@gmail.com', CARTA)],
+    ['pasó más de una hora', () => { vi.useFakeTimers({ toFake: ['Date'] }); recordarVuelta('cliente@gmail.com', CARTA); vi.setSystemTime(Date.now() + 61 * 60_000) }],
+    ['lo guardado no es de MenYU', () => localStorage.setItem('menyu_auth_vuelta', JSON.stringify({ email: 'cliente@gmail.com', redirect: 'https://evil.test/', hasta: Date.now() + 60_000 }))],
+    ['no hay nada guardado', () => undefined],
+  ])('si %s, no se usa', async (_caso, preparar) => {
+    preparar()
+    renderizar('/restablecer-contrasena?token_hash=hash-6&type=recovery')
+
+    await guardar('una-contrasena')
+
+    expect(irA).not.toHaveBeenCalled()
   })
 })

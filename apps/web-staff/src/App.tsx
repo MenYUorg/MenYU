@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { RequireAuth, tieneAcceso, usePerfil } from '@menyu/auth-client'
+import { AvisoSinConexion } from './components/AvisoSinConexion'
 import { MozoNotifications } from './components/MozoNotifications'
 import { cerrarSesion } from './services/socket'
 import {
@@ -73,12 +74,15 @@ function ContextoDeStaff({ children }: { children: ReactNode }) {
   const perfil = usePerfil()
   const cargarContexto = useContextoStore((s) => s.cargarContexto)
   const restaurantes = useContextoStore((s) => s.restaurantes)
+  const armado = useContextoStore((s) => s.perfil === perfil)
   const busquedaInicial = useRef(useLocation().search).current
 
   useEffect(() => {
     cargarContexto(perfil, preferenciaDeLaUrl(busquedaInicial))
   }, [cargarContexto, perfil, busquedaInicial])
 
+  // Hasta que el efecto arma el contexto la lista está vacía: sin esperar, aparecía un instante "no tenés restaurante" (B-59)
+  if (!armado) return <Loader />
   if (restaurantes.length === 0) return <SinRestaurante />
   return <>{children}</>
 }
@@ -120,6 +124,7 @@ function StaffRedirect() {
 export function App() {
   return (
     <BrowserRouter>
+      <AvisoSinConexion />
       {/* Sin sesión va a web-auth; con una cuenta sin acceso a esta app, web-auth la manda a la suya (sin loop). */}
       <RequireAuth puedeEntrar={(perfil) => tieneAcceso(perfil, 'staff')} cargando={<Loader />}>
         <Suspense fallback={<Loader />}>

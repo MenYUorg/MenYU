@@ -60,6 +60,7 @@ export class ItemsService {
     await this.assertNombreUnico(dto.restauranteId, dto.nombre)
 
     const created = await this.prisma.itemMenu.create({ data: dto, include: DETAIL_INCLUDE })
+    this.gateway.emitMenuUpdated(dto.restauranteId)
     return this.serializeItem(created)
   }
 
@@ -121,6 +122,7 @@ export class ItemsService {
     const url = await this.storage.uploadFile(IMAGEN_BUCKET, path, file.buffer, file.mimetype)
 
     const updated = await this.prisma.itemMenu.update({ where: { id }, data: { imagenUrl: url }, include: DETAIL_INCLUDE })
+    this.gateway.emitMenuUpdated(item.restauranteId)
     return this.serializeItem(updated)
   }
 
@@ -133,6 +135,7 @@ export class ItemsService {
     await this.storage.deleteFile(IMAGEN_BUCKET, `${item.restauranteId}/${id}`)
 
     const updated = await this.prisma.itemMenu.update({ where: { id }, data: { imagenUrl: null }, include: DETAIL_INCLUDE })
+    this.gateway.emitMenuUpdated(item.restauranteId)
     return this.serializeItem(updated)
   }
 
@@ -199,6 +202,7 @@ export class ItemsService {
     }
 
     await this.prisma.itemMenu.delete({ where: { id } })
+    this.gateway.emitMenuUpdated(item.restauranteId)
   }
 
   // ── Ingredientes del ítem ──────────────────────────────────────────────
@@ -214,6 +218,7 @@ export class ItemsService {
     if (yaAsociado) throw new ConflictException('Ese ingrediente ya está asociado a este ítem')
 
     await this.prisma.itemIngrediente.create({ data: { itemId, ...dto } })
+    this.gateway.emitMenuUpdated(item.restauranteId)
 
     const updated = await this.prisma.itemMenu.findUnique({ where: { id: itemId }, include: DETAIL_INCLUDE })
     return this.serializeItem(updated)
@@ -224,6 +229,7 @@ export class ItemsService {
     await this.acceso.exigirRol(usuario.id, itemIngrediente.item.restauranteId, ADMINISTRACION)
 
     await this.prisma.itemIngrediente.update({ where: { id }, data: dto })
+    this.gateway.emitMenuUpdated(itemIngrediente.item.restauranteId)
 
     const updated = await this.prisma.itemMenu.findUnique({ where: { id: itemId }, include: DETAIL_INCLUDE })
     return this.serializeItem(updated)
@@ -239,6 +245,7 @@ export class ItemsService {
     }
 
     await this.prisma.itemIngrediente.delete({ where: { id } })
+    this.gateway.emitMenuUpdated(itemIngrediente.item.restauranteId)
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────

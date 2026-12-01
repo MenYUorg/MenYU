@@ -274,7 +274,6 @@ describe('CheckInRedirectPage', () => {
       ['sin conexión', new TypeError('Failed to fetch')],
       ['el servidor falla (500)', new ApiError('Error 500', 500)],
       ['el servidor falla (503)', new ApiError('Error 503', 503)],
-      ['demasiados pedidos (429)', new ApiError('Too many requests', 429)],
     ])('%s: avisa que no pudo conectarse, con "Reintentar" primero y el PIN como segunda salida', async (_, error) => {
       abrir.mockRejectedValue(error)
 
@@ -284,6 +283,20 @@ describe('CheckInRedirectPage', () => {
       expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Ingresar con el PIN de mi mesa' })).toBeInTheDocument()
       expect(screen.queryByText('No pudimos abrir tu mesa')).not.toBeInTheDocument()
+    })
+
+    // El límite de ingresos y el de intentos (B-42, B-46) responden 429: no es un problema de conexión
+    it('con un 429 muestra lo que dice el servidor, con "Reintentar" y el PIN', async () => {
+      const mensaje = 'Demasiados ingresos seguidos desde esta conexión. Probá de nuevo en 1 minuto.'
+      abrir.mockRejectedValue(new ApiError(mensaje, 429))
+
+      renderCheckIn()
+
+      expect(await screen.findByRole('heading', { name: 'No pudimos abrir tu mesa' })).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent(mensaje)
+      expect(screen.queryByText(/Revisá tu conexión/)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Ingresar con el PIN de mi mesa' })).toBeInTheDocument()
     })
 
     it('"Reintentar" es el botón naranja (el principal) y el PIN queda como botón blanco con borde', async () => {

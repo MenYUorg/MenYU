@@ -84,6 +84,8 @@ interface ContextStore {
   selectedRestauranteId: string | null
   /** El perfil con el que se cargó el contexto, para poder recargarlo sin volver a pedirlo. */
   perfil: PerfilUsuario | null
+  /** `true` desde que terminó la primera carga, haya salido bien o no. Hasta entonces no se sabe qué restaurante es. */
+  cargado: boolean
   loadContext: (perfil: PerfilUsuario, preferencia?: PreferenciaDeContexto) => Promise<void>
   /** Vuelve a leer marcas y restaurantes (después de cambiar un logo o la dirección), sin tocar lo elegido. */
   refreshContext: () => Promise<void>
@@ -98,8 +100,10 @@ export const useContextStore = create<ContextStore>()((set, get) => ({
   marcas: [],
   restaurantes: [],
   selectedMarcaId: null,
-  selectedRestauranteId: localStorage.getItem(RESTAURANTE_KEY),
+  // El guardado en el navegador no se usa hasta comprobar que está en la lista: puede ser de otra persona (B-58)
+  selectedRestauranteId: null,
   perfil: null,
+  cargado: false,
 
   refreshContext: async () => {
     const { perfil, loadContext } = get()
@@ -141,6 +145,7 @@ export const useContextStore = create<ContextStore>()((set, get) => ({
         // Un 401 lo resuelve services/api (renueva la sesión o vuelve a web-auth); un 403 deja el contexto vacío.
       } finally {
         cargaEnCurso = null
+        set({ cargado: true })
       }
     })()
     return cargaEnCurso

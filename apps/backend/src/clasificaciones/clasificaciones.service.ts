@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 import { ADMINISTRACION } from '../auth/roles-del-personal'
 import { AccesoService } from '../auth/supabase/acceso.service'
@@ -12,6 +12,8 @@ export class ClasificacionesService {
   ) {}
 
   async findAll(restauranteId: string) {
+    // La ruta es pública: sin el parámetro, o con uno repetido, la consulta fallaba con 500 (B-54)
+    if (typeof restauranteId !== 'string' || !restauranteId) throw new BadRequestException('Falta el restaurante (restauranteId)')
     const restaurante = await this.prisma.restaurante.findUnique({
       where: { id: restauranteId },
       select: { id: true },
@@ -23,7 +25,8 @@ export class ClasificacionesService {
     })
   }
 
-  // El catálogo es global: lo edita el OWNER o el GERENTE de cualquier restaurante (deuda de la entrega 4.3).
+  // El catálogo es global: cualquier OWNER o GERENTE crea una clasificación, pero solo la renombra o la borra si ningún local
+  // ajeno la usa (B-45): son las etiquetas de dieta que ven los comensales.
 
   async create(nombre: string, usuario: UsuarioAutenticado) {
     await this.acceso.exigirAlgunRol(usuario.id, ADMINISTRACION)
@@ -40,6 +43,7 @@ export class ClasificacionesService {
   async update(id: string, nombre: string, usuario: UsuarioAutenticado) {
     await this.acceso.exigirAlgunRol(usuario.id, ADMINISTRACION)
     await this.getOrThrow(id)
+    await this.exigirQueNoLaUseOtroLocal(id, usuario)
 
     const normalizado = nombre.trim()
     const existing = await this.prisma.clasificacionDieta.findFirst({
@@ -53,6 +57,7 @@ export class ClasificacionesService {
   async remove(id: string, usuario: UsuarioAutenticado) {
     await this.acceso.exigirAlgunRol(usuario.id, ADMINISTRACION)
     await this.getOrThrow(id)
+    await this.exigirQueNoLaUseOtroLocal(id, usuario)
 
     const enUso = await this.prisma.itemClasificacion.count({ where: { clasificacionId: id } })
     if (enUso > 0) {
@@ -104,6 +109,20 @@ export class ClasificacionesService {
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────
+
+  /** 403 si la usa en algún plato un restaurante que quien pide no administra. */
+  private async exigirQueNoLaUseOtroLocal(id: string, usuario: UsuarioAutenticado): Promise<void> {
+    const usan = await this.prisma.restaurante.findMany({
+      where: { items: { some: { clasificaciones: { some: { clasificacionId: id } } } } },
+      select: { id: true },
+    })
+    for (const restaurante of usan) {
+      const roles = await this.acceso.rolesEnRestaurante(usuario.id, restaurante.id)
+      if (!roles.some((rol) => ADMINISTRACION.includes(rol))) {
+        throw new ForbiddenException('Otros locales usan esta clasificación: no se puede cambiar ni borrar')
+      }
+    }
+  }
 
   private async getOrThrow(id: string) {
     const c = await this.prisma.clasificacionDieta.findUnique({ where: { id } })

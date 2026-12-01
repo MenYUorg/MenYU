@@ -1,5 +1,5 @@
 import { cuentaDePrueba, sesionDeSupabase } from '../test/authClient'
-import { api, ApiError } from './api'
+import { alRechazarElToken, api, ApiError } from './api'
 
 const fetchFalso = vi.fn()
 
@@ -39,6 +39,43 @@ describe('api', () => {
       fetchFalso.mockResolvedValue(respuesta(404, { message: 'Restaurante no encontrado' }))
 
       await expect(api.discovery.restaurante('x')).rejects.toMatchObject({ status: 404, message: 'Restaurante no encontrado' })
+    })
+  })
+
+  // B-28: un pedido con el token de la mesa que vuelve rechazado avisa, para mirar si la mesa sigue abierta
+  describe('el token de la mesa rechazado', () => {
+    const oyente = vi.fn()
+    let dejar: () => void
+    beforeEach(() => { oyente.mockReset(); dejar = alRechazarElToken(oyente) })
+    afterEach(() => dejar())
+
+    it.each([401, 403])('un %s avisa con ese token', async (status) => {
+      fetchFalso.mockResolvedValue(respuesta(status, { message: 'no' }))
+
+      await expect(api.orders.list('jwt-de-mesa')).rejects.toBeInstanceOf(ApiError)
+
+      expect(oyente).toHaveBeenCalledWith('jwt-de-mesa')
+    })
+
+    it('un 400, un 500 o un 401 sin token no avisan', async () => {
+      fetchFalso.mockResolvedValueOnce(respuesta(400)).mockResolvedValueOnce(respuesta(500)).mockResolvedValueOnce(respuesta(401))
+
+      await expect(api.orders.list('jwt-de-mesa')).rejects.toBeInstanceOf(ApiError)
+      await expect(api.orders.list('jwt-de-mesa')).rejects.toBeInstanceOf(ApiError)
+      await expect(api.discovery.listar()).rejects.toBeInstanceOf(ApiError)
+
+      expect(oyente).not.toHaveBeenCalled()
+    })
+
+    it('la consulta del estado de la sesión pide su ruta y no avisa (es la respuesta a ese aviso)', async () => {
+      fetchFalso.mockResolvedValueOnce(respuesta(200, { activa: true })).mockResolvedValueOnce(respuesta(401))
+
+      await expect(api.sessions.estado('jwt-de-mesa', 'ses-1')).resolves.toEqual({ activa: true })
+      await expect(api.sessions.estado('jwt-de-mesa', 'ses-1')).rejects.toBeInstanceOf(ApiError)
+
+      expect(fetchFalso.mock.calls[0]?.[0]).toMatch(/\/sesiones\/ses-1\/estado$/)
+      expect(fetchFalso.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', headers: { Authorization: 'Bearer jwt-de-mesa' } })
+      expect(oyente).not.toHaveBeenCalled()
     })
   })
 

@@ -59,8 +59,39 @@ describe('contextStore', () => {
       selectedMarcaId: null,
       selectedRestauranteId: null,
       perfil: null,
+      cargado: false,
     })
     vi.clearAllMocks()
+  })
+
+  // B-58 de docs/calidad/revision-bugs: las pantallas pedían datos con el restaurante guardado antes de saber si era suyo
+  describe('antes de cargar el contexto', () => {
+    it('no hay restaurante elegido, aunque haya uno guardado en el navegador (puede ser de otra persona)', async () => {
+      localStorage.setItem(RESTAURANTE_KEY, 'rest-de-otra-cuenta')
+      vi.resetModules()
+
+      const recienAbierto = (await import('./contextStore')).useContextStore
+
+      expect(recienAbierto.getState()).toMatchObject({ selectedRestauranteId: null, cargado: false })
+    })
+
+    it('queda cargado al terminar', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockResolvedValue([RESTAURANTE_A])
+
+      await useContextStore.getState().loadContext(GERENTE)
+
+      expect(useContextStore.getState().cargado).toBe(true)
+    })
+
+    it('también si la API falla: las pantallas no quedan esperando para siempre', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockRejectedValue(new Error('sin conexión'))
+
+      await useContextStore.getState().loadContext(GERENTE)
+
+      expect(useContextStore.getState().cargado).toBe(true)
+    })
   })
 
   describe('loadContext con un perfil de GERENTE', () => {

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
+import { restarMontos, sumarMontos, totalDeItems } from '../common/montos'
 import { PrismaService } from '../prisma/prisma.service'
 import { ComensalesService } from './comensales.service'
 
@@ -120,6 +121,15 @@ export class DivisionService {
     }
   }
 
+  // La app del comensal lo pregunta al conectar: si la mesa se cerró mientras no escuchaba, el aviso no le va a llegar (B-28).
+  async estadoDeLaSesion(sesionId: string): Promise<{ activa: boolean }> {
+    const sesion = await this.prisma.sesionMesa.findUnique({ where: { id: sesionId }, select: { estado: true } })
+    if (!sesion) {
+      throw new NotFoundException('Sesión no encontrada')
+    }
+    return { activa: sesion.estado === 'activa' }
+  }
+
   async obtenerSaldo(sesionId: string): Promise<{
     totalSesion: number
     totalCobrado: number
@@ -135,12 +145,12 @@ export class DivisionService {
     const pagosAprobados = await this.prisma.pago.findMany({
       where: { sesionId, estado: 'aprobado' },
     })
-    const totalCobrado = pagosAprobados.reduce((acc, p) => acc + Number(p.monto), 0)
+    const totalCobrado = sumarMontos(pagosAprobados.map((p) => p.monto))
 
     return {
       totalSesion,
       totalCobrado,
-      saldoPendiente: Math.max(0, totalSesion - totalCobrado),
+      saldoPendiente: Math.max(0, restarMontos(totalSesion, totalCobrado)),
     }
   }
 
@@ -154,12 +164,7 @@ export class DivisionService {
         items: { select: { cantidad: true, cantidadEditada: true, precioUnitario: true } },
       },
     })
-    return pedidos.reduce(
-      (acc, p) =>
-        acc +
-        p.items.reduce((s, i) => s + Number(i.precioUnitario) * (i.cantidadEditada ?? i.cantidad), 0),
-      0,
-    )
+    return totalDeItems(pedidos.flatMap((p) => p.items))
   }
 
 }
