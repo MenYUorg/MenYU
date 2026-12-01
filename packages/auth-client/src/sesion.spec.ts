@@ -1,3 +1,4 @@
+import { AuthRetryableFetchError } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clienteAuth } from './cliente'
 import { renovarSesion, tokenDeAcceso } from './sesion'
@@ -34,6 +35,13 @@ describe('renovarSesion', () => {
   it('si Supabase no la renueva, null', async () => {
     auth.refreshSession.mockResolvedValueOnce({ data: { session: null }, error: new Error('refresh token vencido') } as never)
     expect(await renovarSesion()).toBeNull()
+  })
+
+  // B-44: sin red no se sabe si la sesión sirve: no es lo mismo que perderla
+  it('si falla por la red, avisa con un error en vez de dar la sesión por perdida', async () => {
+    auth.refreshSession.mockResolvedValueOnce({ data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) } as never)
+
+    await expect(renovarSesion()).rejects.toThrow('Sin conexión: no pudimos renovar la sesión. Probá de nuevo en un momento.')
   })
 
   it('sin error pero sin sesión, null', async () => {

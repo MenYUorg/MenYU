@@ -1,10 +1,11 @@
 import type { PerfilUsuario } from '@menyu/types'
+import { isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { clienteAuth } from './cliente'
 import { recargar } from './ir'
 import { irAlLogin, irASinAcceso, irASuApp } from './navegacion'
 import { obtenerPerfil } from './perfil'
-import { useRevalidarSesion } from './revalidacion'
+import { alVolverALaPestana, INTERVALO_DE_REVALIDACION_MS, useRevalidarSesion } from './revalidacion'
 
 const PerfilContext = createContext<PerfilUsuario | null>(null)
 
@@ -41,6 +42,59 @@ function ErrorPorDefecto({ reintentar }: { reintentar: () => void }) {
   )
 }
 
+/** Lo que decide qué puede ver una persona: si es ROOT y en qué marcas y restaurantes tiene qué rol. Los nombres no cuentan. */
+function accesoDe({ esRoot, membresias }: PerfilUsuario): string {
+  const lugares = membresias.map(({ rol, marca, restaurante }) => {
+    const sucursales = (marca?.restaurantes ?? []).map((r) => r.id).sort((a, b) => a.localeCompare(b))
+    return [rol, restaurante?.id ?? marca?.id, ...sucursales].join(':')
+  })
+  return JSON.stringify([esRoot, lugares.sort((a, b) => a.localeCompare(b))])
+}
+
+/**
+ * El acceso se puede quitar o cambiar con la app abierta (B-50): al volver a la pestaña y cada tanto se pide de nuevo el
+ * perfil. Si ya no tiene ninguno, "sin acceso"; si cambió, la app se recarga y arranca con lo que le toca ahora.
+ */
+function useRevalidarAcceso(cargado: { perfil: PerfilUsuario; supabaseUserId: string } | null): void {
+  const acceso = cargado ? accesoDe(cargado.perfil) : null
+  const usuario = cargado?.supabaseUserId
+  useEffect(() => {
+    if (acceso === null) return
+    let vigente = true
+    // Al volver a la pestaña el navegador avisa dos veces (foco y visibilidad): un pedido a la vez
+    let revisando = false
+    const revisar = async () => {
+      if (revisando) return
+      revisando = true
+      try {
+        const { data } = await clienteAuth().auth.getSession()
+        // Sin sesión, o con la de otra cuenta, ya actúa useRevalidarSesion
+        if (data.session?.user.id !== usuario) return
+        const resultado = await obtenerPerfil(data.session!.access_token)
+        if (!vigente) return
+        if (resultado.tipo === 'sin-acceso') {
+          vigente = false
+          irASinAcceso()
+        } else if (resultado.tipo === 'ok' && accesoDe(resultado.perfil) !== acceso) {
+          vigente = false
+          recargar()
+        }
+      } catch {
+        // Sin red: se vuelve a revisar la próxima vez.
+      } finally {
+        revisando = false
+      }
+    }
+    const dejarDeEscuchar = alVolverALaPestana(() => void revisar())
+    const intervalo = window.setInterval(() => void revisar(), INTERVALO_DE_REVALIDACION_MS)
+    return () => {
+      vigente = false
+      dejarDeEscuchar()
+      window.clearInterval(intervalo)
+    }
+  }, [acceso, usuario])
+}
+
 /**
  * Exige sesión de Supabase y acceso a esta app (docs/auth/specs/auth.md, Fase 4):
  * - Sin sesión → web-auth, con el `redirect` de vuelta a esta pantalla.
@@ -67,8 +121,13 @@ export function RequireAuth({ puedeEntrar, children, cargando = null, error }: R
   const verificar = useCallback(async () => {
     setEstado({ tipo: 'verificando' })
     try {
-      const { data } = await clienteAuth().auth.getSession()
-      if (!data.session) return irAlLogin()
+      const { data, error: alLeer } = await clienteAuth().auth.getSession()
+      if (!data.session) {
+        // Con el token vencido y sin red la sesión sigue guardada: se ofrece reintentar en vez de ir al login (B-44)
+        if (!alLeer || !isAuthRetryableFetchError(alLeer)) return irAlLogin()
+        if (montado.current) setEstado({ tipo: 'error' })
+        return
+      }
 
       const resultado = await obtenerPerfil(data.session.access_token)
       if (resultado.tipo === 'sesion-invalida') {
@@ -97,6 +156,7 @@ export function RequireAuth({ puedeEntrar, children, cargando = null, error }: R
     alPerderla: () => irAlLogin(),
     alCambiarDeUsuario: recargar,
   })
+  useRevalidarAcceso(estado.tipo === 'listo' ? estado : null)
 
   if (estado.tipo === 'listo') {
     return <PerfilContext.Provider value={estado.perfil}>{children}</PerfilContext.Provider>

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { clienteAuth } from '@menyu/auth-client'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Boton } from '../components/Boton'
 import { Cargando } from '../components/Cargando'
@@ -12,20 +13,39 @@ import { irA } from '../lib/navegar'
 /** `/elegir`: el selector, para quien tiene más de un lugar al que entrar (varias membresías, o ROOT y alguna). */
 export function ElegirPage() {
   const { state, search } = useLocation()
-  const opciones = (state as { opciones?: OpcionIngreso[] } | null)?.opciones
+  const guardado = state as { opciones?: OpcionIngreso[]; usuario?: string } | null
   const navigate = useNavigate()
   const { estado, continuar, cerrarSesion } = usePostLogin()
 
-  // Sin las opciones (por ejemplo, al recargar la página) se vuelven a pedir: continuar() trae de vuelta acá con ellas.
+  // De quién es la sesión de ahora (`undefined` mientras se lee): la lista que quedó en el historial puede ser de quien ya
+  // cerró sesión (B-56).
+  const [usuario, setUsuario] = useState<string | null>()
+  useEffect(() => {
+    let montado = true
+    clienteAuth()
+      .auth.getSession()
+      .then(({ data }) => data.session?.user.id ?? null)
+      .catch(() => null)
+      .then((id) => {
+        if (montado) setUsuario(id)
+      })
+    return () => {
+      montado = false
+    }
+  }, [state])
+  const opciones = usuario && guardado?.usuario === usuario ? guardado.opciones : undefined
+
+  // Sin las opciones de esta cuenta (al recargar la página, o con otra sesión) se vuelven a pedir: continuar() trae de vuelta
+  // acá con ellas.
   // Si ya no hay sesión, a ingresar.
   const pedidas = useRef(false)
   useEffect(() => {
-    if (opciones || pedidas.current) return
+    if (usuario === undefined || opciones || pedidas.current) return
     pedidas.current = true
     void continuar().then((haySesion) => {
       if (!haySesion) navigate(conRedirect('/', search), { replace: true })
     })
-  }, [opciones, continuar, navigate, search])
+  }, [usuario, opciones, continuar, navigate, search])
 
   if (!opciones) {
     return (

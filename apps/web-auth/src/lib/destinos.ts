@@ -90,7 +90,8 @@ function opcionDeMembresia(membresia: MembresiaPerfil): OpcionIngreso | null {
 export function opcionesDeIngreso(perfil: PerfilUsuario): OpcionIngreso[] {
   const opciones: OpcionIngreso[] = []
   if (perfil.esRoot) {
-    opciones.push({ clave: 'root', app: 'admin', ruta: '/admin', lugar: 'Administración de MenYU', rol: 'Root' })
+    // Directo a la consola: en /admin, web-admin manda a su panel a quien además tiene un local (B-48)
+    opciones.push({ clave: 'root', app: 'admin', ruta: '/root', lugar: 'Administración de MenYU', rol: 'Root' })
   }
   for (const membresia of perfil.membresias) {
     const opcion = opcionDeMembresia(membresia)
