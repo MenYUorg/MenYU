@@ -17,7 +17,12 @@ vi.mock('../../../store/contextStore', () => ({
 vi.mock('../../../services/api', async () => ({
   ...(await vi.importActual<typeof import('../../../services/api')>('../../../services/api')),
   // Las cajas abiertas no responden por defecto: para los tests de antes de #360 quedan sin saberse (null), como antes.
-  api: { mozos: { list: vi.fn() }, cajas: { abiertas: vi.fn(() => new Promise(() => {})) } },
+  api: {
+    mozos: { list: vi.fn() },
+    cajas: { abiertas: vi.fn(() => new Promise(() => {})) },
+    // Los pagos para revisar no responden por defecto: la sección no aparece hasta que un test la pida.
+    pagos: { paraRevision: vi.fn(() => new Promise(() => {})) },
+  },
 }))
 
 /** Socket falso: guarda los handlers para poder "recibir" eventos del servidor. */
@@ -96,6 +101,31 @@ describe('PagosPage (caja)', () => {
     expect(screen.getByText('Seleccioná un restaurante para ver la caja')).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(io).not.toHaveBeenCalled()
+  })
+
+  describe('pagos para revisar', () => {
+    const PARA_REVISAR = {
+      pagoId: 'r-1', sesionId: 's-9', mesaNumero: '12', monto: 4000, metodo: 'mercadopago', estado: 'cancelado',
+      motivo: 'aprobado-sobre-cancelado', referenciaExterna: '555', fechaCobro: null, creadoEn: '2026-11-20T15:30:00.000Z',
+    }
+
+    it.each(['GERENTE', 'OWNER'] as const)('el %s ve la sección con el contador', async (rol) => {
+      rolActual = rol
+      vi.mocked(api.pagos.paraRevision).mockResolvedValue([PARA_REVISAR])
+
+      await abrir()
+
+      expect(await screen.findByRole('button', { name: /Para revisar \(1\)/ })).toBeInTheDocument()
+      expect(api.pagos.paraRevision).toHaveBeenCalledWith('rest-1')
+    })
+
+    it('sin pagos para revisar no aparece', async () => {
+      vi.mocked(api.pagos.paraRevision).mockResolvedValue([])
+
+      await abrir()
+
+      expect(screen.queryByRole('button', { name: /Para revisar/ })).not.toBeInTheDocument()
+    })
   })
 
   describe('pendientes de cobro', () => {

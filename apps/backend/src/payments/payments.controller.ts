@@ -9,6 +9,7 @@ import {
   Logger,
   OnModuleInit,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -23,6 +24,7 @@ import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { PaymentsService } from './payments.service'
 import { ConfirmarEfectivoDto } from './dto/confirmar-efectivo.dto'
 import { SesionIdDto } from './dto/sesion-id.dto'
+import { ResolverRevisionDto } from './dto/resolver-revision.dto'
 import { evaluarFirmaDelWebhook } from './firma-del-webhook'
 import { clasificarErrorDelWebhook, mensajeDelError } from './clasificar-error-del-webhook'
 
@@ -72,11 +74,29 @@ export class PaymentsController implements OnModuleInit {
   @ApiOperation({
     summary: 'Pagos de Mercado Pago marcados para revisión (aprobados sobre un pago cancelado o una sesión cerrada)',
   })
-  @ApiResponse({ status: 200, description: 'Hasta 200 pagos del restaurante, más nuevos primero. Solo lectura' })
+  @ApiResponse({ status: 200, description: 'Hasta 200 pagos del restaurante sin resolver, más nuevos primero. Solo lectura' })
   @ApiResponse({ status: 401, description: 'Sin sesión de Supabase' })
   @ApiResponse({ status: 403, description: 'Sin el rol OWNER o GERENTE en el restaurante' })
   listarPagosParaRevision(@Query('restauranteId') restauranteId: string) {
     return this.payments.listarPagosParaRevision(restauranteId)
+  }
+
+  @Post(':id/resolver-revision')
+  @RequiereRolEn({ body: 'restauranteId' }, ...ADMINISTRACION)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Marcar como resuelto un pago para revisar (solo registra quién y cuándo; no mueve plata)',
+  })
+  @ApiResponse({ status: 200, description: 'Resuelto: sale de la lista de pagos para revisar' })
+  @ApiResponse({ status: 403, description: 'Sin el rol OWNER o GERENTE en el restaurante' })
+  @ApiResponse({ status: 404, description: 'El pago no existe o no es de ese restaurante' })
+  @ApiResponse({ status: 409, description: 'Ya estaba resuelto, o no estaba marcado para revisión' })
+  resolverRevision(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ResolverRevisionDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
+    return this.payments.resolverRevisionDePago(id, dto.restauranteId, dto.nota, usuario)
   }
 
   @Post('confirmar-efectivo')

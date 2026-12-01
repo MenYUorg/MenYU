@@ -515,6 +515,11 @@ model Pago {
   // cancelado (hay que devolver la plata) o sobre una sesión ya cerrada. Lo marca el webhook; el motivo es el primero.
   requiereRevision  Boolean   @default(false) @map("requiere_revision")
   motivoRevision    String?   @map("motivo_revision")
+  // Quién atendió la revisión, cuándo y con qué nota. `requiereRevision` no se apaga al resolver: es el hecho auditable y
+  // el resumen del turno lo sigue mostrando; lo que cambia es que el pago sale de la lista de pendientes.
+  revisionResueltaEn           DateTime? @map("revision_resuelta_en") @db.Timestamptz(3)
+  revisionResueltaPorUsuarioId String?   @map("revision_resuelta_por_usuario_id")
+  revisionNota                 String?   @map("revision_nota") @db.VarChar(500)
   // La caja del turno en que se cobró (#355, #358). Todo pago aprobado va a una caja: el cobro del personal, a la que
   // elige (o la única abierta); el de Mercado Pago del comensal, a la abierta más antigua al aprobarse. Null en los pagos
   // de antes de #358, en los no aprobados y en los de Mercado Pago aprobados sin turno abierto (quedan para revisión).
@@ -525,7 +530,8 @@ model Pago {
 
   sesion   SesionMesa @relation(fields: [sesionId], references: [id])
   mozo     Mozo?      @relation(fields: [mozoId], references: [id])
-  usuario  Usuario?   @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  usuario  Usuario?   @relation("PagoCobradoPor", fields: [usuarioId], references: [id], onDelete: SetNull)
+  revisionResueltaPor Usuario? @relation("PagoRevisionResueltaPor", fields: [revisionResueltaPorUsuarioId], references: [id], onDelete: SetNull)
   turnoCaja TurnoCaja? @relation(fields: [turnoCajaId], references: [id], onDelete: Restrict)
 
   @@index([turnoCajaId])
@@ -595,7 +601,8 @@ model Usuario {
   membresias Membresia[]
   mozos      Mozo[]
   ediciones  PedidoEdicion[]
-  cobros     Pago[]
+  cobros     Pago[]  @relation("PagoCobradoPor")
+  revisionesResueltas Pago[] @relation("PagoRevisionResueltaPor")
   turnosAbiertos  Turno[]          @relation("TurnoAbiertoPor")
   turnosCerrados  Turno[]          @relation("TurnoCerradoPor")
   movimientosCaja MovimientoCaja[]

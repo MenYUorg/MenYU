@@ -70,7 +70,12 @@ function AvisoDeMesasAbiertas({ mesas }: { mesas: Resultado['mesasAbiertas'] }) 
     <div role="alert" style={estiloAviso}>
       <p style={estiloTexto}>Quedaron mesas abiertas. Sin un turno abierto no se pueden cobrar hasta que se abra uno nuevo.</p>
       <ul aria-label="Mesas que quedaron abiertas" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-        {mesas.map((m) => <li key={m.mesaId} style={estiloTexto}>Mesa {m.mesaNumero} · desde {formatearFechaHora(m.iniciadaEn)}</li>)}
+        {mesas.map((m) => (
+          <li key={m.mesaId} style={estiloTexto}>
+            Mesa {m.mesaNumero} · desde {formatearFechaHora(m.iniciadaEn)}
+            {m.mercadoPagoPendiente && ' · puede haber un cobro de Mercado Pago en curso'}
+          </li>
+        ))}
       </ul>
     </div>
   )

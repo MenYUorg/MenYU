@@ -18,3 +18,19 @@ export interface EstadoConexionMercadoPago {
   /** Cuándo se desconectó porque Mercado Pago rechazó el acceso; null si nunca o si ya reconectó. */
   desconectadoEn: string | null
 }
+
+/** Un pago marcado para revisión, como lo devuelve `GET /payments/requieren-revision`. */
+export interface PagoParaRevision {
+  pagoId: string
+  sesionId: string
+  mesaNumero: string
+  monto: number
+  metodo: string
+  estado: string
+  /** Por qué se marcó (common/motivo-revision.constant.ts del backend); null en un pago marcado sin motivo. */
+  motivo: string | null
+  /** El número de pago de Mercado Pago, para buscarlo en su cuenta. */
+  referenciaExterna: string | null
+  fechaCobro: string | null
+  creadoEn: string
+}
