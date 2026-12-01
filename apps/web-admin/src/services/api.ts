@@ -29,6 +29,8 @@ import type {
   InformacionLocal,
   PreguntaFrecuente,
   CajasAbiertas,
+  EstadoConexionMercadoPago,
+  PagoParaRevision,
   CajaDelRestaurante,
   Comanda,
   PaginaDeTurnos,
@@ -324,6 +326,15 @@ export const api = {
     regenerarQr: (id: string) => req<MesaConQr>('POST', `/mesas/${id}/regenerar-qr`),
   },
 
+    pagos: {
+      /** Los pagos de Mercado Pago marcados para revisión, más nuevos primero (hasta 200). OWNER o GERENTE. */
+      paraRevision: (restauranteId: string) =>
+        req<PagoParaRevision[]>('GET', `/payments/requieren-revision?restauranteId=${encodeURIComponent(restauranteId)}`),
+      /** Registra que se atendió un pago para revisar (no mueve plata). 409 si ya estaba resuelto; 404 si no es de ese restaurante. */
+      resolverRevision: (pagoId: string, restauranteId: string, nota?: string) =>
+        req<{ ok: boolean }>('POST', `/payments/${encodeURIComponent(pagoId)}/resolver-revision`, { restauranteId, ...(nota ? { nota } : {}) }),
+    },
+
     sessions: {
       mesaActiva: (mesaId: string) =>
         req<SesionActiva | null>('GET', `/sessions/mesa/${mesaId}/activa`),
@@ -382,6 +393,15 @@ export const api = {
       req<void>('DELETE', `/mozos/${mozoId}/mesas/${mesaId}`),
     llamadosHoy: (mozoId: string) =>
       req<{ total: number }>('GET', `/mozos/${mozoId}/llamados-hoy`),
+  },
+
+  mercadoPago: {
+    /** Solo el estado de la conexión (nunca tokens). OWNER o GERENTE del restaurante. */
+    estado: (restauranteId: string) =>
+      req<EstadoConexionMercadoPago>('GET', `/payments/mercadopago/oauth/estado?restauranteId=${encodeURIComponent(restauranteId)}`),
+    /** La URL de autorización de Mercado Pago: el panel la pide con su token y después navega a ella. */
+    urlDeConexion: (restauranteId: string) =>
+      req<{ url: string }>('GET', `/payments/mercadopago/oauth/conectar?restauranteId=${encodeURIComponent(restauranteId)}`),
   },
 
   cajas: {

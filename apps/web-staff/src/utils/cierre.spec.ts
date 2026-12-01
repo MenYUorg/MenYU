@@ -172,7 +172,7 @@ describe('el resultado del cierre', () => {
     { cajaId: 'c-barra', cajaNombre: 'Barra', fondoInicial: 5000, metodos: metodos([6350, 6300]) },
     { cajaId: 'c-terraza', cajaNombre: 'Terraza', fondoInicial: 1000, metodos: metodos([-200, 0]) },
   ]
-  const MESAS = [{ mesaId: 'm1', mesaNumero: '1', iniciadaEn: '2026-11-18T22:00:00.000Z' }]
+  const MESAS = [{ mesaId: 'm1', mesaNumero: '1', iniciadaEn: '2026-11-18T22:00:00.000Z', mercadoPagoPendiente: true }]
 
   const RESPUESTA: CierreDeTurno = {
     turno: {

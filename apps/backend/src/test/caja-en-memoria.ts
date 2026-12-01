@@ -48,6 +48,7 @@ export interface BaseDeCaja {
     mozoId?: string | null
     fechaCobro?: Date | null
     requiereRevision?: boolean
+    createdAt?: Date
   }[]
   arqueos: {
     turnoCajaId: string
@@ -335,13 +336,26 @@ export function conectarBaseDeCaja(prisma: PrismaMock, base: BaseDeCaja): void {
     base.arqueos.push(...data)
     return { count: data.length }
   })
-  prisma.sesionMesa.findMany.mockImplementation(async ({ where }) =>
-    base.sesiones
+  prisma.sesionMesa.findMany.mockImplementation(async ({ where, select }) => {
+    const dondeLosPagos = select?.pagos?.where
+    return base.sesiones
       .filter((s) => s.estado === where.estado)
       .filter((s) => base.mesas.find((m) => m.id === s.mesaId)?.restauranteId === where.mesa.restauranteId)
       .sort((a, b) => a.iniciadaEn.getTime() - b.iniciadaEn.getTime())
-      .map((s) => ({ mesaId: s.mesaId, iniciadaEn: s.iniciadaEn, mesa: { numero: base.mesas.find((m) => m.id === s.mesaId)?.numero ?? '' } })),
-  )
+      .map((s) => ({
+        mesaId: s.mesaId,
+        iniciadaEn: s.iniciadaEn,
+        mesa: { numero: base.mesas.find((m) => m.id === s.mesaId)?.numero ?? '' },
+        // Los pagos de la sesión que cumplen el filtro del select (metodo, estado y createdAt desde), de a `take`.
+        pagos: base.pagos
+          .filter((p) => p.sesionId === s.id)
+          .filter((p) => !dondeLosPagos?.metodo || p.metodo === dondeLosPagos.metodo)
+          .filter((p) => !dondeLosPagos?.estado || p.estado === dondeLosPagos.estado)
+          .filter((p) => !dondeLosPagos?.createdAt?.gte || (p.createdAt?.getTime() ?? 0) >= dondeLosPagos.createdAt.gte.getTime())
+          .slice(0, select?.pagos?.take ?? undefined)
+          .map((p) => ({ id: p.id })),
+      }))
+  })
   prisma.asignacionTurno.deleteMany.mockImplementation(async ({ where }) => {
     const antes = base.asignaciones.length
     base.asignaciones = base.asignaciones.filter((a) => a.turnoId !== where.turnoId)

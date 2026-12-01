@@ -68,6 +68,29 @@ describe('endpoints del cierre del turno', () => {
       expect(base.turnos[0].cerradoPorUsuarioId).toBe(cuenta.id)
     })
 
+    it('la respuesta trae, por cada mesa abierta, mercadoPagoPendiente (booleano) junto a su número y desde cuándo', async () => {
+      // Arrange: una mesa con un pago de Mercado Pago pendiente reciente y otra sin pagos
+      base.mesas.push(
+        { id: 'mesa-1', restauranteId: REST, numero: '1', activo: true },
+        { id: 'mesa-2', restauranteId: REST, numero: '2', activo: true },
+      )
+      base.sesiones.push(
+        { id: 's1', mesaId: 'mesa-1', estado: 'activa', iniciadaEn: new Date('2026-11-10T20:00:00Z') },
+        { id: 's2', mesaId: 'mesa-2', estado: 'activa', iniciadaEn: new Date('2026-11-10T21:00:00Z') },
+      )
+      base.pagos.push({ id: 'p1', turnoCajaId: null, metodo: 'mercadopago', estado: 'pendiente', monto: new Prisma.Decimal(100), propina: new Prisma.Decimal(0), sesionId: 's1', createdAt: new Date() })
+
+      // Act
+      const res = await cerrar(VALIDO)
+
+      // Assert
+      expect(res.status).toBe(200)
+      expect(res.body.avisos.mesasAbiertas).toEqual([
+        { mesaId: 'mesa-1', mesaNumero: '1', iniciadaEn: '2026-11-10T20:00:00.000Z', mercadoPagoPendiente: true },
+        { mesaId: 'mesa-2', mesaNumero: '2', iniciadaEn: '2026-11-10T21:00:00.000Z', mercadoPagoPendiente: false },
+      ])
+    })
+
     it('si falla la lectura de las mesas abiertas, el cierre sale 200 con mesasAbiertas null y no un 500', async () => {
       // Arrange
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()

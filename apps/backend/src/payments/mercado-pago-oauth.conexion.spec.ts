@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { CryptoService } from '../common/crypto.service'
@@ -13,7 +14,7 @@ describe('conexión de la cuenta de Mercado Pago', () => {
   const fetchOriginal = global.fetch
   const SECRETO = 'secreto-de-test'
   const REST = MUNDO.REST_1
-  const prisma = { restaurante: { update: jest.fn() } }
+  const prisma = { restaurante: { update: jest.fn(), findUnique: jest.fn() } }
   const crypto = { encrypt: jest.fn((t: string) => `cifrado(${t})`), decrypt: jest.fn() }
   const fetchMock = jest.fn()
   const jwtDeLogin = new JwtService({ secret: SECRETO })
@@ -65,7 +66,7 @@ describe('conexión de la cuenta de Mercado Pago', () => {
     jest.restoreAllMocks()
   })
 
-  describe('conectar (OWNER o GERENTE del restaurante)', () => {
+  describe('conectar (solo el OWNER: define a qué cuenta va la plata)', () => {
     it('sin token responde 401, y una cuenta de Supabase sin Usuario 403', async () => {
       expect((await conectar()).status).toBe(401)
       expect((await conectar(SIN_USUARIO)).status).toBe(403)
@@ -73,7 +74,6 @@ describe('conexión de la cuenta de Mercado Pago', () => {
 
     it.each([
       ['el OWNER de la marca', CUENTAS.OWNER_A],
-      ['el GERENTE del restaurante', CUENTAS.GERENTE],
     ])('%s recibe la URL de autorización, con un state que no es el id del restaurante y lleva su cuenta', async (_caso, cuenta) => {
       const res = await conectar(cuenta)
 
@@ -88,13 +88,67 @@ describe('conexión de la cuenta de Mercado Pago', () => {
     })
 
     it.each([
+      ['el GERENTE del restaurante (ve el estado, pero no conecta)', CUENTAS.GERENTE],
       ['el OWNER de otra marca', CUENTAS.OWNER_B],
       ['el MOZO', CUENTAS.MOZO],
       ['ROOT (no es un bypass)', CUENTAS.ROOT],
-    ])('%s recibe 403', async (_caso, cuenta) => {
+    ])('%s recibe 403 y no se genera ninguna URL', async (_caso, cuenta) => {
       const res = await conectar(cuenta)
 
       expect(res.status).toBe(403)
+      expect(res.body.url).toBeUndefined()
+    })
+  })
+
+  describe('estado (OWNER o GERENTE del restaurante)', () => {
+    const estado = (cuenta?: UsuarioAutenticado | typeof SIN_USUARIO) =>
+      api.pedir('get', '/payments/mercadopago/oauth/estado', { cuenta, query: { restauranteId: REST } })
+    const VENCE = new Date('2027-05-23T12:00:00.000Z')
+    const DESCONECTADO = new Date('2026-11-20T10:00:00.000Z')
+
+    it('sin token responde 401, y una cuenta de Supabase sin Usuario 403', async () => {
+      expect((await estado()).status).toBe(401)
+      expect((await estado(SIN_USUARIO)).status).toBe(403)
+    })
+
+    it.each([
+      ['el OWNER de otra marca', CUENTAS.OWNER_B],
+      ['el MOZO', CUENTAS.MOZO],
+      ['ROOT (no es un bypass)', CUENTAS.ROOT],
+    ])('%s recibe 403 y no se lee nada', async (_caso, cuenta) => {
+      const res = await estado(cuenta)
+
+      expect(res.status).toBe(403)
+      expect(prisma.restaurante.findUnique).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['el OWNER de la marca', CUENTAS.OWNER_A],
+      ['el GERENTE del restaurante', CUENTAS.GERENTE],
+    ])('%s ve el estado, sin ningún token ni campo mp_*', async (_caso, cuenta) => {
+      prisma.restaurante.findUnique.mockResolvedValue({ mpAccessToken: 'cifrado(secreto)', mpTokenExpiresAt: VENCE, mpDesconectadoEn: null })
+
+      const res = await estado(cuenta)
+
+      expect(res.status).toBe(200)
+      expect(res.body).toEqual({ conectado: true, venceEn: VENCE.toISOString(), desconectadoEn: null })
+      expect(JSON.stringify(res.body)).not.toContain('secreto')
+      expect(prisma.restaurante.findUnique).toHaveBeenCalledWith({
+        where: { id: REST },
+        select: { mpAccessToken: true, mpTokenExpiresAt: true, mpDesconectadoEn: true },
+      })
+    })
+
+    it('nunca conectó: conectado false y sin fechas', async () => {
+      prisma.restaurante.findUnique.mockResolvedValue({ mpAccessToken: null, mpTokenExpiresAt: null, mpDesconectadoEn: null })
+
+      expect((await estado(CUENTAS.OWNER_A)).body).toEqual({ conectado: false, venceEn: null, desconectadoEn: null })
+    })
+
+    it('se desconectó: conectado false y desde cuándo', async () => {
+      prisma.restaurante.findUnique.mockResolvedValue({ mpAccessToken: null, mpTokenExpiresAt: null, mpDesconectadoEn: DESCONECTADO })
+
+      expect((await estado(CUENTAS.GERENTE)).body).toEqual({ conectado: false, venceEn: null, desconectadoEn: DESCONECTADO.toISOString() })
     })
   })
 
@@ -105,30 +159,99 @@ describe('conexión de la cuenta de Mercado Pago', () => {
       const res = await callback(state)
 
       expect(res.status).toBe(302)
-      expect(res.headers['location']).toBe('https://admin.menyu.test/configuracion/pagos?mp=conectado')
+      expect(res.headers['location']).toBe('https://admin.menyu.test/admin/mercado-pago?mp=conectado')
       expect(prisma.restaurante.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: REST } }))
+    })
+
+    it('al reconectar borra la fecha de desconexión', async () => {
+      await callback(await stateEmitido())
+
+      expect(prisma.restaurante.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ mpDesconectadoEn: null }) }),
+      )
+    })
+
+    it('si el vendedor cancela en Mercado Pago (sin code, error=access_denied) vuelve con motivo=cancelado y no llama a MP', async () => {
+      const res = await api.pedir('get', '/payments/mercadopago/oauth/callback', {
+        query: { error: 'access_denied', error_description: 'texto de Mercado Pago', state: await stateEmitido() },
+      })
+
+      expect(res.status).toBe(302)
+      expect(res.headers['location']).toBe('https://admin.menyu.test/admin/mercado-pago?mp=error&motivo=cancelado')
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(prisma.restaurante.update).not.toHaveBeenCalled()
+    })
+
+    it('sin code y sin error vuelve con motivo=fallo', async () => {
+      const res = await api.pedir('get', '/payments/mercadopago/oauth/callback', { query: { state: await stateEmitido() } })
+
+      expect(res.headers['location']).toBe('https://admin.menyu.test/admin/mercado-pago?mp=error&motivo=fallo')
+      expect(prisma.restaurante.update).not.toHaveBeenCalled()
+    })
+
+    it('si Mercado Pago rechaza el código vuelve con motivo=fallo, sin el mensaje de Mercado Pago, y no guarda nada', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+      fetchMock.mockResolvedValue({ ok: false, status: 400, json: () => Promise.resolve({ message: 'MENSAJE-SECRETO-DE-MP' }) })
+
+      const res = await callback(await stateEmitido())
+
+      expect(res.status).toBe(302)
+      expect(res.headers['location']).toBe('https://admin.menyu.test/admin/mercado-pago?mp=error&motivo=fallo')
+      expect(res.headers['location']).not.toContain('SECRETO')
+      expect(prisma.restaurante.update).not.toHaveBeenCalled()
+    })
+
+    it('loguea el scope que devuelve Mercado Pago y el restaurante, sin ningún token', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation()
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            access_token: 'APP_USR-acceso',
+            refresh_token: 'TG-refresco',
+            user_id: 1,
+            expires_in: 3600,
+            scope: 'read write offline_access',
+          }),
+      })
+
+      await callback(await stateEmitido())
+
+      expect(log).toHaveBeenCalledWith(`conexión de Mercado Pago: restaurante ${REST}, scope="read write offline_access"`)
+      const registrado = JSON.stringify(log.mock.calls)
+      expect(registrado).not.toContain('APP_USR-acceso')
+      expect(registrado).not.toContain('TG-refresco')
+    })
+
+    it('si Mercado Pago no devuelve scope, el log lo dice', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation()
+
+      await callback(await stateEmitido())
+
+      expect(log).toHaveBeenCalledWith(`conexión de Mercado Pago: restaurante ${REST}, scope="sin-scope"`)
     })
 
     it.each([
       ['el id del restaurante', () => REST],
       ['un JWT de login', () => jwtDeLogin.sign({ sub: 'owner-1', tipo: 'admin', rol: 'OWNER' })],
       ['un JWT firmado con la clave de login y los datos del restaurante', () => jwtDeLogin.sign({ restauranteId: REST, usuarioId: 'u-1' })],
-    ])('con %s como state responde 400 y no guarda nada', async (_, state) => {
+    ])('con %s como state vuelve con motivo=fallo y no guarda nada', async (_, state) => {
       const res = await callback(state())
 
-      expect(res.status).toBe(400)
+      expect(res.status).toBe(302)
+      expect(res.headers['location']).toBe('https://admin.menyu.test/admin/mercado-pago?mp=error&motivo=fallo')
       expect(fetchMock).not.toHaveBeenCalled()
       expect(prisma.restaurante.update).not.toHaveBeenCalled()
     })
 
-    it('con un state vencido (más de 10 minutos) responde 400 y no guarda nada', async () => {
+    it('con un state vencido (más de 10 minutos) vuelve con motivo=fallo y no guarda nada', async () => {
       const state = await stateEmitido()
       const ahora = Date.now()
       jest.spyOn(Date, 'now').mockReturnValue(ahora + 11 * 60 * 1000)
 
       const res = await callback(state)
 
-      expect(res.status).toBe(400)
+      expect(res.status).toBe(302)
       expect(prisma.restaurante.update).not.toHaveBeenCalled()
     })
   })

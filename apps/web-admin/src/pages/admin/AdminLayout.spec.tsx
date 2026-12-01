@@ -277,6 +277,15 @@ describe('AdminLayout', () => {
       expect(screen.queryByRole('link', { name: 'Marca y sucursales' })).not.toBeInTheDocument()
     })
   })
+  describe('Mercado Pago', () => {
+    it.each(['OWNER', 'GERENTE'] as const)('el %s ve el acceso, en Configuración, y la ruta lleva a la pantalla', async (rol) => {
+      rolActual = rol
+      simularPantalla(ESCRITORIO)
+      renderLayout()
+
+      expect(screen.getByRole('link', { name: 'Mercado Pago' })).toHaveAttribute('href', '/admin/mercado-pago')
+    })
+  })
   describe('Cajas (#360)', () => {
     it.each(['OWNER', 'GERENTE'] as const)('el %s ve el acceso y lo puede abrir, con el título "Cajas"', async (rol) => {
       rolActual = rol

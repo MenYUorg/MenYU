@@ -171,6 +171,7 @@ describe('contrato include ↔ schema de Prisma', () => {
         'marca.restaurantes.mpRefreshToken',
         'marca.restaurantes.mpUserId',
         'marca.restaurantes.mpTokenExpiresAt',
+        'marca.restaurantes.mpDesconectadoEn',
       ])
     })
 
@@ -182,6 +183,7 @@ describe('contrato include ↔ schema de Prisma', () => {
         'marca.restaurantes.mpRefreshToken',
         'marca.restaurantes.mpUserId',
         'marca.restaurantes.mpTokenExpiresAt',
+        'marca.restaurantes.mpDesconectadoEn',
       ])
     })
   })
