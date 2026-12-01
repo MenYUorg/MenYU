@@ -1,5 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger'
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator'
+import { SiViene } from '../../common/si-viene'
+import { TextoObligatorio, TextoOpcional } from '../../common/texto-libre'
+import { MAX_NOMBRE_MOZO, MAX_TELEFONO } from '../../common/topes-de-la-carta'
 
 /**
  * El email y la contraseña son de la cuenta de Supabase, si es jefe de salón lo dice su membresía y el acceso se
@@ -7,13 +9,11 @@ import { IsNotEmpty, IsOptional, IsString } from 'class-validator'
  */
 export class UpdateMozoDto {
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @SiViene()
+  @TextoObligatorio(MAX_NOMBRE_MOZO)
   nombre?: string
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  telefono?: string
+  @TextoOpcional(MAX_TELEFONO)
+  telefono?: string | null
 }

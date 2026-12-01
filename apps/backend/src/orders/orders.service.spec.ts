@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing'
-import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { OrdersService } from './orders.service'
@@ -14,7 +14,8 @@ const VALID_PAYLOAD = {
   restauranteId: 'rest-1',
 }
 
-const SESION_ACTIVA = { id: 'sesion-1', estado: 'activa' }
+const DE_UN_LOCAL = (activo: boolean) => ({ restaurante: { activo, marca: { activo: true } } })
+const SESION_ACTIVA = { id: 'sesion-1', estado: 'activa', mesa: DE_UN_LOCAL(true) }
 
 // Lo que firma POST /auth/guest: tipo cliente, pero sin sesión de mesa. La cuenta de cliente (/auth/login) es igual.
 const TOKEN_DE_INVITADO = { sub: 'cli-invitado', tipo: 'cliente', nombre: 'Invitado' }
@@ -127,6 +128,17 @@ describe('OrdersService', () => {
       await expect(service.create('Bearer valid.token', { items: [] })).rejects.toThrow(
         BadRequestException,
       )
+    })
+
+    it('con el restaurante dado de baja → 403, sin pedido ni aviso a cocina', async () => {
+      mockJwt.verify.mockReturnValue(VALID_PAYLOAD)
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue({ ...SESION_ACTIVA, mesa: DE_UN_LOCAL(false) })
+
+      await expect(service.create('Bearer valid.token', { items: [] })).rejects.toThrow(
+        new ForbiddenException('Este restaurante no está disponible'),
+      )
+      expect(mockPrisma.pedido.create).not.toHaveBeenCalled()
+      expect(mockGateway.emitOrderNew).not.toHaveBeenCalled()
     })
 
     it('sesión en estado "pagando" → BadRequestException', async () => {

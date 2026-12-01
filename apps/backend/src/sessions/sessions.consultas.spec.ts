@@ -491,9 +491,9 @@ describe('SessionsService: cierre y consultas del staff', () => {
     it.each([
       ['hoy', '2026-10-18'],
       ['ayer', '2026-10-17'],
-    ])('con fecha=%s filtra por el cierre en ese día (de 00:00 a 23:59:59.999)', async (filtro, dia) => {
-      // Arrange
-      jest.useFakeTimers({ now: new Date(2026, 9, 18, 15, 30) })
+    ])('con fecha=%s filtra por el cierre en ese día de Argentina (de 00:00 a 23:59:59.999)', async (filtro, dia) => {
+      // Arrange: las 22:30 del 18 en Argentina, cuando en UTC ya es 19
+      jest.useFakeTimers({ now: fecha('2026-10-19T01:30:00Z') })
       prisma.sesionMesa.findMany.mockResolvedValue([])
 
       // Act
@@ -501,8 +501,7 @@ describe('SessionsService: cierre y consultas del staff', () => {
 
       // Assert
       const { where } = prisma.sesionMesa.findMany.mock.calls[0][0] as { where: { cerradaEn: { gte: Date; lte: Date } } }
-      const [anio, mes, d] = dia.split('-').map(Number)
-      expect(where.cerradaEn).toEqual({ gte: new Date(anio, mes - 1, d, 0, 0, 0, 0), lte: new Date(anio, mes - 1, d, 23, 59, 59, 999) })
+      expect(where.cerradaEn).toEqual({ gte: fecha(`${dia}T00:00:00.000-03:00`), lte: fecha(`${dia}T23:59:59.999-03:00`) })
     })
   })
 
@@ -587,7 +586,7 @@ describe('SessionsService: cierre y consultas del staff', () => {
           where: {
             mesa: { restauranteId: 'rest-1' },
             estado: 'cerrada',
-            cerradaEn: { gte: new Date('2026-10-01T00:00:00.000Z'), lte: new Date('2026-10-18T23:59:59.999Z') },
+            cerradaEn: { gte: new Date('2026-10-01T03:00:00.000Z'), lte: new Date('2026-10-19T02:59:59.999Z') },
           },
         }),
       )
@@ -618,14 +617,14 @@ describe('SessionsService: cierre y consultas del staff', () => {
       expect(sinEdiciones).toMatchObject({ totalPedido: 0, tieneEdiciones: false, items: [], ediciones: [] })
     })
 
-    it('sin fechas usa el día de hoy (UTC) para desde y hasta', async () => {
-      jest.useFakeTimers({ now: fecha('2026-10-18T15:00:00Z') })
+    it('sin fechas usa el día de hoy en Argentina para desde y hasta', async () => {
+      jest.useFakeTimers({ now: fecha('2026-10-19T01:30:00Z') })
       prisma.sesionMesa.findMany.mockResolvedValue([])
 
       await service.getHistorialSesiones('rest-1', undefined, undefined)
 
       const { where } = prisma.sesionMesa.findMany.mock.calls[0][0] as { where: { cerradaEn: object } }
-      expect(where.cerradaEn).toEqual({ gte: new Date('2026-10-18T00:00:00.000Z'), lte: new Date('2026-10-18T23:59:59.999Z') })
+      expect(where.cerradaEn).toEqual({ gte: fecha('2026-10-18T03:00:00.000Z'), lte: fecha('2026-10-19T02:59:59.999Z') })
     })
   })
 })

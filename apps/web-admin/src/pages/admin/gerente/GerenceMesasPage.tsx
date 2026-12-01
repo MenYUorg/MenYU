@@ -337,6 +337,16 @@ function PedidoCard({ pedido }: { pedido: SesionActiva['pedidos'][0] }) {
 }
 
 // ── Main page ──────────────────────────────────────────────────────────────────
+/** El motivo por el que no se pudo cerrar la sesión o regenerar el QR. */
+function AvisoDeAccion({ texto }: { texto: string | null }) {
+  if (!texto) return null
+  return (
+    <p role="alert" style={{ fontFamily: 'Inter,sans-serif', fontSize: 13, color: C.red, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', marginTop: 16 }}>
+      {texto}
+    </p>
+  )
+}
+
 export function GerenceMesasPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -346,6 +356,7 @@ export function GerenceMesasPage() {
   const [sesiones,         setSesiones]         = useState<Map<string, SesionActiva>>(new Map())
   const [loading,          setLoading]          = useState(false)
   const [error,            setError]            = useState<string | null>(null)
+  const [errorDeAccion,    setErrorDeAccion]    = useState<string | null>(null)
   const [mesaSeleccionada, setMesaSeleccionada] = useState<MesaConQr | null>(null)
   const [confirmCerrar,    setConfirmCerrar]    = useState(false)
   const [cerrando,         setCerrando]         = useState(false)
@@ -503,11 +514,16 @@ export function GerenceMesasPage() {
   const handleCerrarSesion = async () => {
     if (!mesaSeleccionada) return
     setCerrando(true)
+    setErrorDeAccion(null)
     try {
       await api.sessions.cerrarMesa(mesaSeleccionada.id)
       setMesas((prev) => prev.map((m) => m.id === mesaSeleccionada.id ? { ...m, estado: 'libre' } : m))
       setSesiones((prev) => { const next = new Map(prev); next.delete(mesaSeleccionada.id); return next })
       setMesaSeleccionada(null)
+    } catch (e) {
+      // Por ejemplo, otro ya la cerró o la cobró: se dice y se vuelve a pedir (B-70)
+      setErrorDeAccion(`No se pudo cerrar la sesión: ${e instanceof Error ? e.message : 'probá de nuevo'}`)
+      await refrescarMesas()
     } finally {
       setCerrando(false)
       setConfirmCerrar(false)
@@ -517,10 +533,14 @@ export function GerenceMesasPage() {
   const handleRegenerarQr = async () => {
     if (!mesaSeleccionada) return
     setRegenerandoQr(true)
+    setErrorDeAccion(null)
     try {
       const updated = await api.mesas.regenerarQr(mesaSeleccionada.id)
       setMesas((prev) => prev.map((m) => m.id === updated.id ? updated : m))
       setMesaSeleccionada(updated)
+    } catch (e) {
+      setShowQrPin(false)
+      setErrorDeAccion(`No se pudo regenerar el QR: ${e instanceof Error ? e.message : 'probá de nuevo'}`)
     } finally {
       setRegenerandoQr(false)
     }
@@ -648,6 +668,8 @@ export function GerenceMesasPage() {
               )}
             </div>
           </div>
+
+          <AvisoDeAccion texto={errorDeAccion} />
 
           {/* Pedidos */}
           <p style={{ fontFamily: 'Montserrat,sans-serif', fontWeight: 700, fontSize: 16, color: C.navy, margin: '24px 0 0' }}>
@@ -790,6 +812,8 @@ export function GerenceMesasPage() {
             </div>
           ))}
         </div>
+
+        <AvisoDeAccion texto={errorDeAccion} />
 
         {/* Error */}
         {error && (

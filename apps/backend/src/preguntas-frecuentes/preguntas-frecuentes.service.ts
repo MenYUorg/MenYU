@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
+import { MAX_PREGUNTAS_FRECUENTES } from '../asistente/contexto.service'
 import { PrismaService } from '../prisma/prisma.service'
 import { PreguntaFrecuenteDto } from './dto/pregunta-frecuente.dto'
 
@@ -30,7 +31,14 @@ export class PreguntasFrecuentesService {
     })
   }
 
-  crear(restauranteId: string, dto: PreguntaFrecuenteDto): Promise<PreguntaFrecuente> {
+  async crear(restauranteId: string, dto: PreguntaFrecuenteDto): Promise<PreguntaFrecuente> {
+    // Al asistente solo entran las primeras (`MAX_PREGUNTAS_FRECUENTES`): sin este tope, las nuevas se perdían sin avisar (B-98).
+    const cargadas = await this.prisma.preguntaFrecuente.count({ where: { restauranteId } })
+    if (cargadas >= MAX_PREGUNTAS_FRECUENTES) {
+      throw new ConflictException(
+        `Podés cargar hasta ${MAX_PREGUNTAS_FRECUENTES} preguntas frecuentes. Borrá alguna para agregar otra.`,
+      )
+    }
     return this.prisma.preguntaFrecuente.create({
       data: { restauranteId, pregunta: dto.pregunta, respuesta: dto.respuesta },
       select: PREGUNTA_FRECUENTE_SELECT,

@@ -47,6 +47,12 @@ export class CategoriasService {
   async remove(id: string, usuario: UsuarioAutenticado) {
     const categoria = await this.getCategoriaOrThrow(id)
     await this.acceso.exigirRol(usuario.id, categoria.restauranteId, ['OWNER'])
+    // Al borrarla, la base dejaba sus platos sin categoría y desaparecían de la carta (B-64)
+    const platos = await this.prisma.itemMenu.count({ where: { categoriaId: id } })
+    if (platos > 0) {
+      const cuales = platos === 1 ? 'La categoría tiene 1 plato. Pasalo' : `La categoría tiene ${platos} platos. Pasalos`
+      throw new ConflictException(`${cuales} a otra categoría antes de borrarla.`)
+    }
     await this.prisma.categoriaMenu.delete({ where: { id } })
   }
 

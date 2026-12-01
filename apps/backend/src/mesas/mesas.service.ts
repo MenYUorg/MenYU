@@ -73,6 +73,9 @@ export class MesasService {
 
   async remove(id: string, usuario: UsuarioAutenticado) {
     await this.getMesaConPermiso(id, usuario, ['OWNER'])
+    // Borrada con una sesión abierta, desaparecía del salón y sus comensales seguían pidiendo (B-68)
+    const abiertas = await this.prisma.sesionMesa.count({ where: { mesaId: id, estado: 'activa' } })
+    if (abiertas > 0) throw new ConflictException('La mesa tiene gente: cobrala o cerrala antes de borrarla.')
     return this.prisma.mesa.update({ where: { id }, data: { activo: false } })
   }
 

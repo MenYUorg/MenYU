@@ -366,15 +366,19 @@ export function AuditoriaPage() {
     const { desde, hasta } = getPeriodDates(period)
     setLoading(true)
     setError(null)
+    // Si cambia el período antes de que llegue, la respuesta se descarta (B-71)
+    let vigente = true
     api.pedidos
       .auditoria(selectedRestauranteId, desde, hasta)
-      .then((data) => { setEdiciones(data); setError(null) })
+      .then((data) => { if (vigente) { setEdiciones(data); setError(null) } })
       .catch((e: unknown) => {
+        if (!vigente) return
         console.error('[AuditoriaPage] error al cargar ediciones:', e)
         setEdiciones([])
         setError(e instanceof Error ? e.message : 'Error al cargar ediciones')
       })
-      .finally(() => setLoading(false))
+      .finally(() => { if (vigente) setLoading(false) })
+    return () => { vigente = false }
   }, [selectedRestauranteId, period])
 
   const filtered = useMemo(() => {

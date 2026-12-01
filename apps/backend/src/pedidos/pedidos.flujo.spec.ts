@@ -41,7 +41,7 @@ function crearTx() {
   return {
     // `updateMany`: el pedido toma la sesión (solo si sigue activa) dentro de su transacción; `pago.count`: la edición mira
     // los cobros ahí adentro (B-15)
-    sesionMesa: { findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    sesionMesa: { findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa', mesa: { restaurante: { activo: true, marca: { activo: true } } } }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     pago: { count: jest.fn().mockResolvedValue(0) },
     itemMenu: { findFirst: jest.fn().mockResolvedValue(ITEM) },
     itemIngrediente: { findUnique: jest.fn().mockResolvedValue(ingrediente()) },
@@ -804,7 +804,7 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
         expect.objectContaining({
           where: {
             pedidoId: { in: ['ped-1'] },
-            creadoEn: { gte: new Date('2026-10-01T00:00:00.000Z'), lte: new Date('2026-10-15T23:59:59.999Z') },
+            creadoEn: { gte: new Date('2026-10-01T03:00:00.000Z'), lte: new Date('2026-10-16T02:59:59.999Z') },
           },
         }),
       )
@@ -816,8 +816,8 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
       expect(ediciones[0].editor).toEqual({ nombre: 'Gabi', tipo: 'gerente' })
     })
 
-    it('sin fechas usa el día de hoy (UTC)', async () => {
-      jest.useFakeTimers({ now: new Date('2026-10-18T15:00:00Z') })
+    it('sin fechas usa el día de hoy en Argentina, aunque en UTC ya sea el siguiente', async () => {
+      jest.useFakeTimers({ now: new Date('2026-10-19T01:30:00Z') })
       prisma.mesa.findMany.mockResolvedValue([{ id: 'mesa-1' }])
       prisma.pedido.findMany.mockResolvedValue([{ id: 'ped-1' }])
       prisma.pedidoEdicion.findMany.mockResolvedValue([])
@@ -825,8 +825,8 @@ describe('PedidosService: validaciones, estado y ediciones', () => {
       await service.auditoriaEdiciones('rest-1')
 
       expect(prisma.pedidoEdicion.findMany.mock.calls[0][0].where.creadoEn).toEqual({
-        gte: new Date('2026-10-18T00:00:00.000Z'),
-        lte: new Date('2026-10-18T23:59:59.999Z'),
+        gte: new Date('2026-10-18T03:00:00.000Z'),
+        lte: new Date('2026-10-19T02:59:59.999Z'),
       })
     })
   })

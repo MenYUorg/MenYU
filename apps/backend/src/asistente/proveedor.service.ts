@@ -10,8 +10,6 @@ import type { ResultadoDelIntento } from './registro-asistente.service'
 
 /** Respuestas cortas y fieles a los datos. */
 const TEMPERATURA = 0.3
-/** Tope de toda la respuesta: con un modelo chico y 500 tokens de salida tarda unos pocos segundos. */
-const TIMEOUT_MS = 30_000
 /** Lo que se loguea de un error, como mucho. */
 const MAX_LOG = 300
 
@@ -56,13 +54,21 @@ function leerError(errorText: string): ErrorDelAsistente {
 }
 
 /**
- * Los metadatos del proveedor no son para el cliente: Gemini 3, por ejemplo, manda en el último chunk de texto una
- * `thoughtSignature` (una firma opaca de su razonamiento) aunque no haya tokens de razonamiento.
+ * Lo del proveedor y lo interno no es para el cliente: Gemini 3, por ejemplo, manda en el último chunk de texto una
+ * `thoughtSignature` (una firma opaca de su razonamiento) aunque no haya tokens de razonamiento, y un corte por tiempo trae
+ * su motivo interno (B-96).
  */
-function sinMetadatosDelProveedor(chunk: UIMessageChunk): UIMessageChunk {
-  if (!('providerMetadata' in chunk)) return chunk
-  const { providerMetadata: _metadatos, ...resto } = chunk
-  return resto as UIMessageChunk
+function sinLoInterno(chunk: UIMessageChunk): UIMessageChunk {
+  let limpio = chunk
+  if ('providerMetadata' in limpio) {
+    const { providerMetadata: _metadatos, ...resto } = limpio
+    limpio = resto as UIMessageChunk
+  }
+  if (limpio.type === 'abort' && 'reason' in limpio) {
+    const { reason: _motivo, ...resto } = limpio
+    limpio = resto as UIMessageChunk
+  }
+  return limpio
 }
 
 /**
@@ -70,7 +76,7 @@ function sinMetadatosDelProveedor(chunk: UIMessageChunk): UIMessageChunk {
  * antes de empezar a responder (un 429, sobre todo) salga con su status y `{ codigo, mensaje }`, como los demás errores
  * previos al stream, se lee hasta el primer texto y recién ahí se arma el stream de la respuesta, con lo leído adelante.
  */
-async function esperarElPrimerTexto(stream: ReadableStream<UIMessageChunk>): Promise<ArranqueDelStream> {
+async function esperarElPrimerTexto(stream: ReadableStream<UIMessageChunk>, alCortarse: (cuando: string) => void): Promise<ArranqueDelStream> {
   const lector = stream.getReader()
   const leidos: UIMessageChunk[] = []
   try {
@@ -80,6 +86,12 @@ async function esperarElPrimerTexto(stream: ReadableStream<UIMessageChunk>): Pro
       if (value.type === 'error') {
         await lector.cancel().catch(() => undefined)
         return { ok: false, error: leerError(value.errorText) }
+      }
+      // El tiempo máximo vencido llega como un `abort`, no como un error: sin esto, el cliente recibía un 200 (B-96).
+      if (value.type === 'abort') {
+        alCortarse('antes del primer texto')
+        await lector.cancel().catch(() => undefined)
+        return { ok: false, error: cuerpoDeError('error_del_asistente') }
       }
       leidos.push(value)
       if (value.type === 'text-delta' || value.type === 'finish') break
@@ -91,12 +103,16 @@ async function esperarElPrimerTexto(stream: ReadableStream<UIMessageChunk>): Pro
     ok: true,
     stream: new ReadableStream<UIMessageChunk>({
       start(controller) {
-        for (const chunk of leidos) controller.enqueue(sinMetadatosDelProveedor(chunk))
+        for (const chunk of leidos) controller.enqueue(sinLoInterno(chunk))
       },
       async pull(controller) {
         const { done, value } = await lector.read()
-        if (done) controller.close()
-        else controller.enqueue(sinMetadatosDelProveedor(value))
+        if (done) {
+          controller.close()
+          return
+        }
+        if (value.type === 'abort') alCortarse('a mitad de la respuesta')
+        controller.enqueue(sinLoInterno(value))
       },
       cancel(motivo) {
         return lector.cancel(motivo)
@@ -126,15 +142,16 @@ export class ProveedorService {
     alTerminar: (resultado: ResultadoDelIntento) => Promise<void>,
   ): Promise<ArranqueDelStream> {
     const inicio = Date.now()
+    const configuracion = configuracionDelAsistente()
     const resultado = streamText({
       model: this.modelo,
       system,
       messages: mensajes.map(aMensajeDelModelo),
-      maxOutputTokens: configuracionDelAsistente().maxTokensRespuesta,
+      maxOutputTokens: configuracion.maxTokensRespuesta,
       temperature: TEMPERATURA,
       // Cada reintento es otra llamada al proveedor, y ante un 429 de cupo no sirve: la persona reintenta desde el chat.
       maxRetries: 0,
-      timeout: TIMEOUT_MS,
+      timeout: configuracion.timeoutMs,
       // El de por defecto hace console.error con el error entero, que trae el cuerpo del pedido (el prompt).
       onError: ({ error }) => {
         this.logger.warn(`El modelo no respondió: ${describirError(error)}`)
@@ -166,6 +183,8 @@ export class ProveedorService {
       onError: (error) =>
         JSON.stringify(cuerpoDeError(esCuotaAgotada(error) ? 'no_disponible_momentaneamente' : 'error_del_asistente')),
     })
-    return esperarElPrimerTexto(stream)
+    return esperarElPrimerTexto(stream, (cuando) =>
+      this.logger.warn(`El modelo no respondió dentro del tiempo máximo (${configuracion.timeoutMs} ms), o se cortó, ${cuando}`),
+    )
   }
 }

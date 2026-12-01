@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { Prisma, Rol } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
+import { rangoDeDias } from '../common/dia-argentino'
 import { ADMINISTRACION } from '../auth/roles-del-personal'
 import { AccesoService } from '../auth/supabase/acceso.service'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
@@ -59,17 +60,23 @@ export class MozosService {
 
   async assignMesa(mozoId: string, mesaId: string, usuario: UsuarioAutenticado) {
     const mozo = await this.getConPermiso(mozoId, usuario)
+    if (!mozo.activo) throw new BadRequestException('Ese mozo está dado de baja')
 
     const mesa = await this.prisma.mesa.findUnique({ where: { id: mesaId } })
-    if (!mesa) throw new NotFoundException('Mesa no encontrada')
+    // Una mesa borrada (baja lógica) es como si no existiera
+    if (!mesa?.activo) throw new NotFoundException('Mesa no encontrada')
     if (mesa.restauranteId !== mozo.restauranteId) {
       throw new BadRequestException('La mesa no pertenece al mismo restaurante que el mozo')
     }
 
     try {
       return await this.prisma.mozoMesa.create({ data: { mozoId, mesaId } })
-    } catch {
-      throw new ConflictException('El mozo ya tiene asignada esa mesa')
+    } catch (error) {
+      // Solo la clave repetida (mesa y mozo) significa que ya la tenía
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('El mozo ya tiene asignada esa mesa')
+      }
+      throw error
     }
   }
 
@@ -101,14 +108,13 @@ export class MozosService {
   async llamadosHoy(mozoId: string, usuario: UsuarioAutenticado) {
     await this.getConPermiso(mozoId, usuario)
 
-    const hoy = new Date()
-    hoy.setHours(0, 0, 0, 0)
+    const { inicio } = rangoDeDias()
 
     const total = await this.prisma.llamadoMozo.count({
       where: {
         mozoId,
         estado: 'atendido',
-        createdAt: { gte: hoy },
+        createdAt: { gte: inicio },
       },
     })
 

@@ -12,6 +12,11 @@ export interface Aviso {
   bloquea: boolean
   /** La pregunta vuelve al input, para reescribirla. */
   devolverAlInput: boolean
+  /**
+   * El bloqueo es de hoy o del local, no de esta mesa: al volver a abrir el chat se levanta (el local pudo prenderlo de nuevo
+   * o pasar el día) y la pregunta vuelve al input. Sin esto duraba hasta recargar la página. El límite de la mesa no se levanta.
+   */
+  pasajero: boolean
 }
 
 const avisoDe = (texto: string, opciones: Partial<Omit<Aviso, 'texto'>> = {}): Aviso => ({
@@ -19,6 +24,7 @@ const avisoDe = (texto: string, opciones: Partial<Omit<Aviso, 'texto'>> = {}): A
   reintentable: false,
   bloquea: false,
   devolverAlInput: false,
+  pasajero: false,
   ...opciones,
 })
 
@@ -35,13 +41,18 @@ function avisoDelCodigo(codigo: CodigoErrorAsistente, mensaje: string): Aviso {
         bloquea: true,
       })
     case 'no_disponible_hoy':
-      return avisoDe('El asistente no está disponible por hoy. Para cualquier consulta, preguntale al mozo.', { bloquea: true })
+      return avisoDe('El asistente no está disponible por hoy. Para cualquier consulta, preguntale al mozo.', {
+        bloquea: true,
+        pasajero: true,
+      })
     case 'asistente_deshabilitado':
       return avisoDe('El asistente ya no está disponible en este restaurante. Para cualquier consulta, preguntale al mozo.', {
         bloquea: true,
+        pasajero: true,
       })
     case 'limite_ip':
-      return avisoDe(mensaje.trim() || 'Hiciste muchas preguntas seguidas. Probá de nuevo en unos minutos.')
+      // La pregunta vuelve al campo: ya se vació al mandarla y el aviso no la ofrece reenviar (B-100).
+      return avisoDe(mensaje.trim() || 'Hiciste muchas preguntas seguidas. Probá de nuevo en unos minutos.', { devolverAlInput: true })
     case 'no_disponible_momentaneamente':
       return MOMENTANEO
     case 'pregunta_larga':

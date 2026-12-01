@@ -27,6 +27,7 @@ import { RegistrarCobroDto } from './dto/registrar-cobro.dto'
 import { DivisionService } from '../comensales/division.service'
 import { runSerializableTransaction } from '../common/run-serializable-transaction'
 import { atribucionDelCobro } from '../common/atribucion-del-cobro'
+import { diaAnterior, hoyEnArgentina, rangoDeDias } from '../common/dia-argentino'
 import { cerrarSesionDeMesa } from '../common/cerrar-sesion-de-mesa'
 import { restarMontos, sumarMontos, totalDeItems } from '../common/montos'
 import { LimiteIntentos } from '../common/limite-intentos'
@@ -454,13 +455,10 @@ export class SessionsService {
   /** El rol en el restaurante lo exige la ruta (`@RequiereRolEn`). */
   async getSessionesPagadas(restauranteId: string, fecha: string | undefined) {
     let fechaFilter: { gte: Date; lte: Date } | undefined
-    if (fecha === 'hoy') {
-      const inicio = new Date(); inicio.setHours(0, 0, 0, 0)
-      const fin = new Date(); fin.setHours(23, 59, 59, 999)
-      fechaFilter = { gte: inicio, lte: fin }
-    } else if (fecha === 'ayer') {
-      const inicio = new Date(); inicio.setDate(inicio.getDate() - 1); inicio.setHours(0, 0, 0, 0)
-      const fin = new Date(); fin.setDate(fin.getDate() - 1); fin.setHours(23, 59, 59, 999)
+    if (fecha === 'hoy' || fecha === 'ayer') {
+      const hoy = hoyEnArgentina()
+      const dia = fecha === 'hoy' ? hoy : diaAnterior(hoy)
+      const { inicio, fin } = rangoDeDias(dia, dia)
       fechaFilter = { gte: inicio, lte: fin }
     }
 
@@ -544,12 +542,7 @@ export class SessionsService {
     desde: string | undefined,
     hasta: string | undefined,
   ) {
-    const hoy = new Date().toISOString().slice(0, 10)
-    const desdeStr = desde ?? hoy
-    const hastaStr = hasta ?? hoy
-
-    const desdeDate = new Date(`${desdeStr}T00:00:00.000Z`)
-    const hastaDate = new Date(`${hastaStr}T23:59:59.999Z`)
+    const { inicio: desdeDate, fin: hastaDate } = rangoDeDias(desde, hasta)
 
     const sesiones = await this.prisma.sesionMesa.findMany({
       where: {

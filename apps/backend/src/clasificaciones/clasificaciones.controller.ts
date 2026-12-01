@@ -1,23 +1,23 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common'
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger'
-import { IsNotEmpty, IsString, IsUUID } from 'class-validator'
+import { IsUUID } from 'class-validator'
 import { ApiProperty } from '@nestjs/swagger'
 import { Personal } from '../auth/decorators/personal.decorator'
 import { UsuarioActual } from '../auth/decorators/usuario-actual.decorator'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { ClasificacionesService } from './clasificaciones.service'
+import { TextoObligatorio } from '../common/texto-libre'
+import { MAX_NOMBRE_CLASIFICACION } from '../common/topes-de-la-carta'
 
 class CreateClasificacionDto {
   @ApiProperty({ example: 'Vegano' })
-  @IsString()
-  @IsNotEmpty()
+  @TextoObligatorio(MAX_NOMBRE_CLASIFICACION)
   nombre!: string
 }
 
 class UpdateClasificacionDto {
   @ApiProperty({ example: 'Vegetariano' })
-  @IsString()
-  @IsNotEmpty()
+  @TextoObligatorio(MAX_NOMBRE_CLASIFICACION)
   nombre!: string
 }
 

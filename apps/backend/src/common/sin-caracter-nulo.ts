@@ -11,5 +11,6 @@ export function esTextoSinCaracterNulo(valor: unknown): valor is string {
 
 /** Rechaza un texto con el carácter nulo (solo ese: el resto de los caracteres de control no se toca). */
 export function SinCaracterNulo(opciones?: ValidationOptions): PropertyDecorator {
-  return ValidateBy({ name: 'sinCaracterNulo', validator: { validate: esTextoSinCaracterNulo } }, opciones)
+  const validator = { validate: esTextoSinCaracterNulo, defaultMessage: () => '$property tiene caracteres no válidos' }
+  return ValidateBy({ name: 'sinCaracterNulo', validator }, opciones)
 }

@@ -19,6 +19,8 @@ import { EditPedidoDto } from './dto/edit-pedido.dto'
 import { precioVigente } from '../items/descuento.util'
 import { exigirModificacionesSinRepetir, extraDeLaModificacion } from '../common/modificaciones-de-pedido'
 import { sumarMontos } from '../common/montos'
+import { rangoDeDias } from '../common/dia-argentino'
+import { exigirRestauranteDisponible, SELECT_DISPONIBILIDAD } from '../common/restaurante-disponible'
 import { EDITOR_INCLUDE, EdicionConEditor, editorDe } from './editor-de-la-edicion'
 import { decidirListo, nadaPendiente } from './decidir-listo'
 
@@ -61,13 +63,18 @@ export class PedidosService {
 
     const pedido = await this.prisma.$transaction(async (tx) => {
       // a. Verificar sesión activa
-      const sesion = await tx.sesionMesa.findUnique({ where: { id: dto.sesionId } })
+      const sesion = await tx.sesionMesa.findUnique({
+        where: { id: dto.sesionId },
+        include: { mesa: { select: { restaurante: { select: SELECT_DISPONIBILIDAD } } } },
+      })
       if (!sesion) {
         throw new NotFoundException('Sesión no encontrada')
       }
       if (sesion.estado !== 'activa') {
         throw new BadRequestException('La sesión no está activa')
       }
+      // Con el local dado de baja la mesa solo puede pagar: el personal ya no tiene acceso y nadie vería el pedido (B-69)
+      exigirRestauranteDisponible(sesion.mesa.restaurante)
       // La sesión se escribe (solo si sigue activa) antes del pedido: choca con el cierre de la mesa por un cobro, que
       // reintenta con este pedido ya adentro. Sin esto el pedido podía entrar a una mesa recién cobrada, sin cobrar.
       const { count: sesionTomada } = await tx.sesionMesa.updateMany({
@@ -583,9 +590,7 @@ export class PedidosService {
   async auditoriaEdiciones(restauranteId: string, desde?: string, hasta?: string) {
     if (!restauranteId) throw new BadRequestException('restauranteId es requerido')
 
-    const hoy = new Date().toISOString().split('T')[0]
-    const desdeDate = new Date(`${desde ?? hoy}T00:00:00.000Z`)
-    const hastaDate = new Date(`${hasta ?? hoy}T23:59:59.999Z`)
+    const { inicio: desdeDate, fin: hastaDate } = rangoDeDias(desde, hasta)
 
     // Paso 1: mesas del restaurante
     const mesas = await this.prisma.mesa.findMany({

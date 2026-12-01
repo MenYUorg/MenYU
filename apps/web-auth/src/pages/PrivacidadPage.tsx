@@ -5,7 +5,8 @@ import { Marco } from '../components/Marco'
 
 // Si cambia el contenido, actualizar la fecha y avisar en docs/auth/specs/auth.md (Fase 3b). El texto describe lo que
 // hace el código hoy (qué guarda cada tabla, qué proveedores reciben datos): si eso cambia, revisarlo.
-const VIGENCIA = '26 de octubre de 2026'
+// Los 90 días del asistente son `ASISTENTE_RETENCION_DIAS` del backend (apps/backend/.env.example): si cambia, cambiar el texto.
+const VIGENCIA = '1 de diciembre de 2026'
 const CONTACTO = 'dantelojeda05@gmail.com'
 
 function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) {
@@ -77,6 +78,11 @@ export function PrivacidadPage() {
             pagos. Más adelante, también los puntos de fidelización. Los pagos se hacen con Mercado Pago: nosotros
             guardamos el monto, el método y el estado, no los datos de tu tarjeta.
           </li>
+          <li>
+            <strong>Si usás el asistente de la carta:</strong> las preguntas que le escribís y sus respuestas, que pueden
+            incluir lo que cuentes de tus gustos o restricciones alimentarias. Quedan asociadas al restaurante y, si lo
+            usás con una mesa abierta, a esa mesa (y por la mesa, a quien la abrió). No guardamos tu dirección IP con ellas.
+          </li>
         </Lista>
       </Seccion>
 
@@ -84,6 +90,9 @@ export function PrivacidadPage() {
         <p>
           Solo para identificar tu cuenta, iniciar sesión y hacer funcionar MenYU: abrir la mesa, mandar los pedidos a la
           cocina y cobrar. No los usamos para publicidad y no los vendemos.
+        </p>
+        <p>
+          Lo que le preguntás al asistente lo usamos para que te responda y para controlar el uso y la calidad del servicio.
         </p>
       </Seccion>
 
@@ -114,6 +123,12 @@ export function PrivacidadPage() {
             <strong>Google:</strong> las tipografías de las páginas (Google Fonts recibe tu dirección IP al cargarlas) y
             el inicio de sesión con Google, si lo elegís.
           </li>
+          <li>
+            <strong>Google (Gemini):</strong> el asistente de la carta. Lo que le escribís, junto con los datos de la carta
+            y del local, se envía a la API de Gemini de Google para armar la respuesta. En el plan gratuito que usamos hoy,
+            Google puede usar ese contenido para mejorar sus productos: no escribas datos personales que no quieras
+            compartir.
+          </li>
         </Lista>
       </Seccion>
 
@@ -122,6 +137,9 @@ export function PrivacidadPage() {
           Guardamos los datos de tu cuenta mientras esté activa. Para pedir la baja, escribinos a {mail} (si tenés
           cuenta, desde su email). Borramos tu cuenta y tus datos personales; los pedidos y los pagos quedan como
           registro del restaurante, sin tus datos.
+        </p>
+        <p>
+          Las preguntas y respuestas del asistente se borran solas a los 90 días.
         </p>
         <p>
           La excepción es el historial de cambios de las cuentas de dueños de restaurantes y de administradores de MenYU,

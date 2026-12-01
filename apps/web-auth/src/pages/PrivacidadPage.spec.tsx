@@ -36,6 +36,17 @@ describe('/privacidad', () => {
     expect(obtenerPerfil).not.toHaveBeenCalled()
   })
 
+  // B-94: lo que se le escribe al asistente sale hacia Gemini y se guarda: la política lo tiene que decir.
+  it('dice que lo que se le escribe al asistente se envía a Gemini, que se guarda y cuándo se borra', () => {
+    cliente.actual!.auth.getSession.mockResolvedValue({ data: { session: null } })
+    abrir('/privacidad')
+
+    expect(screen.getByText(/Si usás el asistente de la carta/)).toBeInTheDocument()
+    expect(screen.getByText(/Google \(Gemini\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Google puede usar ese contenido para mejorar sus productos/)).toBeInTheDocument()
+    expect(screen.getByText(/se borran solas a los 90 días/)).toBeInTheDocument()
+  })
+
   it('con una sesión abierta tampoco la lee ni redirige', async () => {
     cliente.actual!.auth.getSession.mockResolvedValue({ data: { session: sesion() } })
     abrir('/privacidad')

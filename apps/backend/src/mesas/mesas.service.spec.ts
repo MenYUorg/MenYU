@@ -32,6 +32,7 @@ const mockPrisma = {
     create: jest.fn(),
     update: jest.fn(),
   },
+  sesionMesa: { count: jest.fn() },
 }
 
 describe('MesasService', () => {
@@ -257,6 +258,7 @@ describe('MesasService', () => {
   describe('remove', () => {
     it('el OWNER hace soft delete (activo: false)', async () => {
       mockPrisma.mesa.findUnique.mockResolvedValue(MESA)
+      mockPrisma.sesionMesa.count.mockResolvedValue(0)
       mockPrisma.mesa.update.mockResolvedValue({ ...MESA, activo: false })
 
       await service.remove('mesa-1', OWNER)
@@ -274,6 +276,16 @@ describe('MesasService', () => {
       mockPrisma.mesa.findUnique.mockResolvedValue(MESA)
 
       await expect(service.remove('mesa-1', cuenta)).rejects.toThrow(ForbiddenException)
+      expect(mockPrisma.mesa.update).not.toHaveBeenCalled()
+    })
+
+    // B-68 de docs/calidad/revision-bugs
+    it('con una sesión abierta responde 409 y la mesa no se toca', async () => {
+      mockPrisma.mesa.findUnique.mockResolvedValue(MESA)
+      mockPrisma.sesionMesa.count.mockResolvedValue(1)
+
+      await expect(service.remove('mesa-1', OWNER)).rejects.toThrow(ConflictException)
+      expect(mockPrisma.sesionMesa.count).toHaveBeenCalledWith({ where: { mesaId: 'mesa-1', estado: 'activa' } })
       expect(mockPrisma.mesa.update).not.toHaveBeenCalled()
     })
 

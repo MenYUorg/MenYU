@@ -11,12 +11,14 @@ import { PrismaService } from '../prisma/prisma.service'
 export type PrismaMock = Record<string, Record<string, jest.Mock>> & {
   $transaction: jest.Mock
   $queryRaw: jest.Mock
+  $executeRaw: jest.Mock
 }
 
 export function crearPrismaMock(): PrismaMock {
   const modelos = new Map<string, Record<string, jest.Mock>>()
   const raiz: Record<string, unknown> = {
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
   }
   const mock = new Proxy(raiz, {
     get(target, clave: string) {

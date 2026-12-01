@@ -24,7 +24,15 @@ interface TopItem {
 }
 
 /* ── helpers ────────────────────────────────────────────────────────────────── */
-const CHART_HOURS = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+// El horario que el gráfico muestra siempre; se estira si hubo ventas antes o después (B-83)
+const PRIMERA_HORA = 12
+const ULTIMA_HORA = 22
+
+function horasDelGrafico(conVentas: number[]): number[] {
+  const desde = Math.min(PRIMERA_HORA, ...conVentas)
+  const hasta = Math.max(ULTIMA_HORA, ...conVentas)
+  return Array.from({ length: hasta - desde + 1 }, (_, i) => desde + i)
+}
 
 function formatARS(value: number): string {
   return `$${value.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
@@ -86,7 +94,7 @@ export function DashboardPage() {
   const mesasOcupadas = mesas.filter((m) => m.estado === 'ocupada').length
 
   const horaMap = new Map(ventasPorHora.map((v) => [v.hora, v.total]))
-  const chartData = CHART_HOURS.map((h) => ({ hora: h, total: horaMap.get(h) ?? 0 }))
+  const chartData = horasDelGrafico([...horaMap.keys()]).map((h) => ({ hora: h, total: horaMap.get(h) ?? 0 }))
   const maxVenta = Math.max(...chartData.map((d) => d.total), 1)
 
   /* ── kpis ── */

@@ -13,7 +13,7 @@ import {
   tituloSeccion,
 } from '../marca/estilos'
 import { areaDeTexto, campo, contador, etiquetaCampo, mensajeDeExito, mensajeDeFalla } from './estilos'
-import { LIMITES_PREGUNTA } from './informacionLocal'
+import { LIMITES_PREGUNTA, MAX_PREGUNTAS_FRECUENTES } from './informacionLocal'
 
 interface Props {
   /** Por fecha de creación, como las devuelve la API. */
@@ -34,8 +34,8 @@ interface FormularioProps {
 
 function FormularioPregunta({ inicial, textoBoton, onEnviar, onCancelar }: FormularioProps) {
   const id = useId()
-  const [pregunta, setPregunta] = useState(inicial?.pregunta ?? '')
-  const [respuesta, setRespuesta] = useState(inicial?.respuesta ?? '')
+  const [textos, setTextos] = useState({ pregunta: inicial?.pregunta ?? '', respuesta: inicial?.respuesta ?? '' })
+  const { pregunta, respuesta } = textos
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -58,8 +58,10 @@ function FormularioPregunta({ inicial, textoBoton, onEnviar, onCancelar }: Formu
     try {
       await onEnviar(datos)
       if (!inicial) {
-        setPregunta('')
-        setRespuesta('')
+        // El formulario se vacía solo si nadie lo tocó mientras se guardaba: si no, se perdía lo escrito en el medio (B-104).
+        setTextos((actual) =>
+          actual.pregunta.trim() === datos.pregunta && actual.respuesta.trim() === datos.respuesta ? { pregunta: '', respuesta: '' } : actual,
+        )
         setAviso('Pregunta agregada')
       }
     } catch (err) {
@@ -79,7 +81,7 @@ function FormularioPregunta({ inicial, textoBoton, onEnviar, onCancelar }: Formu
           value={pregunta}
           maxLength={LIMITES_PREGUNTA.pregunta}
           placeholder="Ej: ¿Hacen reservas?"
-          onChange={(e) => { setPregunta(e.target.value); alEscribir() }}
+          onChange={(e) => { setTextos((actual) => ({ ...actual, pregunta: e.target.value })); alEscribir() }}
           style={campo}
         />
       </div>
@@ -91,7 +93,7 @@ function FormularioPregunta({ inicial, textoBoton, onEnviar, onCancelar }: Formu
           maxLength={LIMITES_PREGUNTA.respuesta}
           rows={3}
           placeholder="Ej: Sí, por teléfono o por WhatsApp, hasta las 18 del mismo día."
-          onChange={(e) => { setRespuesta(e.target.value); alEscribir() }}
+          onChange={(e) => { setTextos((actual) => ({ ...actual, respuesta: e.target.value })); alEscribir() }}
           style={areaDeTexto}
         />
         <p style={contador}>{respuesta.length}/{LIMITES_PREGUNTA.respuesta}</p>
@@ -199,12 +201,19 @@ function FilaPregunta({
 /** Las preguntas que el dueño responde una vez y el asistente usa tal cual. */
 export function PreguntasFrecuentes({ preguntas, onCrear, onEditar, onBorrar }: Props) {
   const id = useId()
+  const llegoAlMaximo = preguntas.length >= MAX_PREGUNTAS_FRECUENTES
 
   return (
     <section aria-labelledby={`${id}-titulo`} style={tarjeta}>
       <h3 id={`${id}-titulo`} style={tituloSeccion}>Preguntas frecuentes</h3>
       <p style={{ ...textoAyuda, margin: '6px 0 4px', lineHeight: 1.5 }}>
         Las que te hacen seguido los clientes, con tu respuesta. El asistente las usa tal cual las escribas.
+      </p>
+      {/* El asistente solo recibe las primeras: con más, las nuevas se perdían sin avisar (B-98). */}
+      <p style={{ ...textoAyuda, margin: '0 0 4px', lineHeight: 1.5 }}>
+        {preguntas.length > MAX_PREGUNTAS_FRECUENTES
+          ? `Cargaste ${preguntas.length} preguntas: el asistente usa solo las primeras ${MAX_PREGUNTAS_FRECUENTES}.`
+          : `Cargaste ${preguntas.length} de ${MAX_PREGUNTAS_FRECUENTES} preguntas.`}
       </p>
 
       {preguntas.length === 0 ? (
@@ -227,7 +236,13 @@ export function PreguntasFrecuentes({ preguntas, onCrear, onEditar, onBorrar }: 
 
       <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 16 }}>
         <h4 style={{ ...tituloSeccion, fontSize: 14, marginBottom: 12 }}>Nueva pregunta</h4>
-        <FormularioPregunta textoBoton="Agregar pregunta" onEnviar={onCrear} />
+        {llegoAlMaximo ? (
+          <p style={{ ...textoAyuda, fontSize: 14, lineHeight: 1.5 }}>
+            Llegaste al máximo de {MAX_PREGUNTAS_FRECUENTES} preguntas. Borrá alguna para agregar otra.
+          </p>
+        ) : (
+          <FormularioPregunta textoBoton="Agregar pregunta" onEnviar={onCrear} />
+        )}
       </div>
     </section>
   )

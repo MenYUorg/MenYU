@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common'
 import type { Prisma } from '@prisma/client'
 import { UsuarioAutenticado } from '../../auth/supabase/usuario-autenticado'
+import { esUnDia, ZONA_DE_LA_APP } from '../../common/dia-argentino'
 import { PrismaService } from '../../prisma/prisma.service'
 import { comoTextoLiteral } from '../comun/cuentas'
 import { RootCambio, RootHistorialItem, RootHistorialPagina } from '../root.types'
@@ -20,9 +21,6 @@ export interface FiltrosHistorial {
   cursor?: number
 }
 
-// Buenos Aires no tiene horario de verano desde 2009: siempre UTC-3 (los reportes usan la misma zona).
-const ZONA_DE_LA_APP = '-03:00'
-
 // Lo único que sale del historial: nada de más.
 const SELECT_HISTORIAL = {
   id: true,
@@ -40,15 +38,8 @@ const SELECT_HISTORIAL = {
 
 type FilaHistorial = Prisma.HistorialRootGetPayload<{ select: typeof SELECT_HISTORIAL }>
 
-/** `YYYY-MM-DD` de un día que existe (no el 31 de febrero). */
-function diaValido(dia: string): boolean {
-  const [anio, mes, d] = dia.split('-').map(Number)
-  const fecha = new Date(Date.UTC(anio, mes - 1, d))
-  return fecha.getUTCFullYear() === anio && fecha.getUTCMonth() === mes - 1 && fecha.getUTCDate() === d
-}
-
 function limiteDelDia(dia: string, campo: 'desde' | 'hasta'): Date {
-  if (!diaValido(dia)) throw new BadRequestException(`${campo} no es una fecha que exista (${dia})`)
+  if (!esUnDia(dia)) throw new BadRequestException(`${campo} no es una fecha que exista (${dia})`)
   return new Date(campo === 'desde' ? `${dia}T00:00:00.000${ZONA_DE_LA_APP}` : `${dia}T23:59:59.999${ZONA_DE_LA_APP}`)
 }
 

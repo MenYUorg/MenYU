@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { api, type SesionHistorial } from '../../../services/api'
 import { HistorialSesionesPage } from './HistorialSesionesPage'
 
@@ -313,5 +313,20 @@ describe('HistorialSesionesPage', () => {
       fireEvent.click(fondo)
       expect(screen.queryByText('Editar pedido #ED1T')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('HistorialSesionesPage: una respuesta atrasada (B-71)', () => {
+  it('la de un período anterior no pisa la del elegido', async () => {
+    let entregarElViejo!: (r: SesionHistorial[]) => void
+    historial.mockReset()
+    historial.mockReturnValueOnce(new Promise((r) => { entregarElViejo = r })).mockResolvedValue([])
+    render(<HistorialSesionesPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ayer' }))
+    await screen.findByText('No hay sesiones cerradas en este período.')
+    await act(async () => { entregarElViejo([MESA_12]) })
+
+    expect(screen.getByText('No hay sesiones cerradas en este período.')).toBeInTheDocument()
   })
 })

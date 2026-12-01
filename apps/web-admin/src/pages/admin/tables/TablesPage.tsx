@@ -272,6 +272,8 @@ function ModalDetalle({
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al eliminar mesa')
+      // La confirmación tapaba el motivo (por ejemplo, que la mesa tiene gente)
+      setConfirmEliminar(false)
       setLoading(false)
     }
   }
@@ -669,11 +671,12 @@ export function TablesPage() {
   const [sesiones,         setSesiones]         = useState<Map<string, SesionActiva>>(new Map())
   const [loading,          setLoading]          = useState(false)
   const [error,            setError]            = useState<string | null>(null)
+  const [errorDeAccion,    setErrorDeAccion]    = useState<string | null>(null)
   const [mesaSeleccionada, setMesaSeleccionada] = useState<MesaConQr | null>(null)
   const [showCrear,        setShowCrear]        = useState(false)
 
-  const mesasRef = useRef<MesaConQr[]>([])
-  useEffect(() => { mesasRef.current = mesas }, [mesas])
+  // Cada lectura de las mesas lleva un número: si dos se cruzan, la anterior se descarta
+  const ultimaLectura = useRef(0)
 
   const cargarSesiones = async (mesasOcupadas: MesaConQr[]) => {
     if (mesasOcupadas.length === 0) return
@@ -684,29 +687,54 @@ export function TablesPage() {
       const next = new Map(prev)
       mesasOcupadas.forEach((m, i) => {
         const r = results[i]
-        if (r.status === 'fulfilled' && r.value) next.set(m.id, r.value)
+        if (r.status !== 'fulfilled') return // queda la que se veía
+        if (r.value) next.set(m.id, r.value)
+        else next.delete(m.id)
       })
       return next
     })
   }
 
+  const leerMesas = useCallback(async (restauranteId: string) => {
+    const lectura = ++ultimaLectura.current
+    const data = await api.mesas.list(restauranteId)
+    if (lectura !== ultimaLectura.current) return
+    setMesas(data)
+    setError(null)
+    const ocupadas = data.filter((m) => m.estado === 'ocupada')
+    setSesiones((prev) => new Map([...prev].filter(([mesaId]) => ocupadas.some((m) => m.id === mesaId))))
+    await cargarSesiones(ocupadas)
+  }, [])
+
   const cargarMesas = useCallback(async () => {
     if (!selectedRestauranteId) return
     setLoading(true); setError(null)
     try {
-      const data = await api.mesas.list(selectedRestauranteId)
-      setMesas(data)
-      mesasRef.current = data
-      await cargarSesiones(data.filter((m) => m.estado === 'ocupada'))
+      await leerMesas(selectedRestauranteId)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al cargar mesas')
     } finally {
       setLoading(false)
     }
-  }, [selectedRestauranteId])
+  }, [selectedRestauranteId, leerMesas])
+
+  // Las mesas de nuevo, sin "Cargando mesas...": lo que cambia con la pantalla abierta, como un cobro del mozo (B-70).
+  // Si falla queda lo que se veía y lo reintenta el próximo sondeo.
+  const refrescarMesas = useCallback(async () => {
+    if (!selectedRestauranteId) return
+    await leerMesas(selectedRestauranteId).catch(() => undefined)
+  }, [selectedRestauranteId, leerMesas])
 
   const handleCerrarMesa = async (mesa: MesaConQr) => {
-    await api.sessions.cerrarMesa(mesa.id)
+    setErrorDeAccion(null)
+    try {
+      await api.sessions.cerrarMesa(mesa.id)
+    } catch (e) {
+      const motivo = e instanceof Error ? e.message : 'probá de nuevo'
+      await refrescarMesas()
+      setErrorDeAccion(`No se pudo cerrar la mesa ${mesa.numero}: ${motivo}`)
+      return
+    }
     setMesas((prev) => prev.map((m) => m.id === mesa.id ? { ...m, estado: 'libre' } : m))
     setSesiones((prev) => {
       const next = new Map(prev)
@@ -722,12 +750,9 @@ export function TablesPage() {
 
   useEffect(() => {
     if (!selectedRestauranteId) return
-    const interval = setInterval(() => {
-      const ocupadas = mesasRef.current.filter((m) => m.estado === 'ocupada')
-      if (ocupadas.length > 0) void cargarSesiones(ocupadas)
-    }, 30000)
+    const interval = setInterval(() => { void refrescarMesas() }, 30000)
     return () => clearInterval(interval)
-  }, [selectedRestauranteId])
+  }, [selectedRestauranteId, refrescarMesas])
 
   if (!selectedRestauranteId) {
     return (
@@ -787,11 +812,11 @@ export function TablesPage() {
       </div>
 
       {/* Error */}
-      {error && (
-        <p style={{ fontFamily: 'Inter,sans-serif', fontSize: 13, color: C.red, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', marginBottom: 16 }}>
-          {error}
+      {[error, errorDeAccion].map((texto) => texto && (
+        <p key={texto} role="alert" style={{ fontFamily: 'Inter,sans-serif', fontSize: 13, color: C.red, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', marginBottom: 16 }}>
+          {texto}
         </p>
-      )}
+      ))}
 
       {/* Loading */}
       {loading && (
@@ -825,7 +850,8 @@ export function TablesPage() {
       {/* Modal detalle */}
       {mesaSeleccionada && (
         <ModalDetalle
-          mesa={mesaSeleccionada}
+          // La de la última lectura: si la mesa cambió con el detalle abierto, se ve como está
+          mesa={mesas.find((m) => m.id === mesaSeleccionada.id) ?? mesaSeleccionada}
           onClose={() => setMesaSeleccionada(null)}
           onUpdated={(updated) => {
             setMesas((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))

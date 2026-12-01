@@ -733,7 +733,7 @@ Observaciones que dejaron las Fases 0 a 3b (2026-10-20 y 2026-10-21). Revisarlas
   - Dominios autorizados: `menyu-app.com` y el `<ref>.supabase.co` de cada proyecto de Supabase.
   - Si Google pide verificar la marca, la página principal tiene que tener un link a la política de privacidad, y Discovery todavía no lo tiene.
   - La página la arma JavaScript: el HTML que sirve Vercel tiene el `#root` vacío. Si Google dice que no la encuentra, servirla también como HTML estático.
-  - `/privacidad` describe lo que hace el código hoy: qué guarda cada tabla y qué proveedores reciben datos. Si eso cambia, actualizarla junto con la fecha de vigencia (la Fase 5 lo hizo al retirar los `password_hash`).
+  - `/privacidad` describe lo que hace el código hoy: qué guarda cada tabla y qué proveedores reciben datos. Si eso cambia, actualizarla junto con la fecha de vigencia (la Fase 5 lo hizo al retirar los `password_hash`; la revisión de bugs, el 2026-12-01, al sumar el asistente de la carta y Gemini: B-94).
 - **Fase 3b: sin probar el "atrás" desde Google en celulares** (Safari iOS y Chrome Android).
 - **Fase 3b: Supabase no agrega una identidad `email` cuando una cuenta que solo tiene Google crea una contraseña.** `identities` sigue mostrando solo `google`, pero la contraseña sirve (comprobado el 2026-10-21). Para saber si una cuenta tiene contraseña no sirve mirar `identities`.
 - ~~**Test inestable en web-staff (2026-10-21).**~~ Resuelto en la 4.7: no era el test sino el efecto del socket de `MesasPage`, que dependía de la sesión del detalle y se volvía a suscribir al abrir una mesa (ver "4.7, cómo quedó").

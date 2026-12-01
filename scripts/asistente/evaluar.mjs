@@ -32,7 +32,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -538,7 +538,27 @@ function avisarCorte(rutaJson) {
   )
 }
 
+/**
+ * Con el Gemini simulado (`gemini-simulado.cjs`) una corrida real no se puede guardar en `docs/asistente/evaluacion/`: sin
+ * `--salida` iba ahí, con la misma huella que la real, y después la corrida de verdad se negaba a correr (B-110). Va primero,
+ * antes de abrir la base: no hace falta nada para que falle.
+ */
+function exigirSalidaFueraDeLasCorridasSiEsSimulado(values) {
+  if (process.env.GEMINI_SIMULADO !== '1' || !values.correr) return
+  const salida = values.salida ? resolve(values.salida) : null
+  // En Windows, `relative` entre dos discos devuelve una ruta absoluta (no empieza con "..") y esa está afuera.
+  const relativa = salida ? relative(CARPETA_RESULTADOS, salida) : ''
+  const dentro = salida && !relativa.startsWith('..') && !isAbsolute(relativa)
+  if (!salida || dentro) {
+    fallar(
+      'Con el Gemini simulado hay que pasar --salida con un archivo fuera de docs/asistente/evaluacion/ (por ejemplo en una ' +
+        'carpeta temporal): una prueba guardada ahí bloquearía la corrida real, que tiene la misma huella.',
+    )
+  }
+}
+
 async function correr(values) {
+  exigirSalidaFueraDeLasCorridasSiEsSimulado(values)
   const set = leerSet()
   const backend = cargarBackend()
   const configuracion = backend.configuracionDelAsistente()

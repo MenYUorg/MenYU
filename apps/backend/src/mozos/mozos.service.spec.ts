@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common'
+import { Prisma } from '@prisma/client'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { accesoDeTest, CUENTAS, MUNDO } from '../test/acceso-de-test'
 import { PrismaMock, comoPrisma, crearPrismaMock } from '../test/prisma-mock'
@@ -29,7 +30,7 @@ describe('MozosService', () => {
 
     beforeEach(() => {
       prisma.mozo.findUnique.mockResolvedValue(MOZO)
-      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST })
+      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST, activo: true })
       prisma.mozoMesa.findUnique.mockResolvedValue({ mozoId: 'mozo-1', mesaId: 'mesa-1' })
       prisma.mozoMesa.findMany.mockResolvedValue([])
       prisma.llamadoMozo.count.mockResolvedValue(0)
@@ -128,7 +129,7 @@ describe('MozosService', () => {
 
     it('asigna una mesa del mismo restaurante', async () => {
       // Arrange
-      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST })
+      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST, activo: true })
       prisma.mozoMesa.create.mockResolvedValue({ mozoId: 'mozo-1', mesaId: 'mesa-1' })
 
       // Act
@@ -152,7 +153,7 @@ describe('MozosService', () => {
 
     it('una mesa de otro restaurante responde 400 y no se asigna', async () => {
       // Arrange
-      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-9', restauranteId: MUNDO.REST_2 })
+      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-9', restauranteId: MUNDO.REST_2, activo: true })
 
       // Act
       const asignacion = service.assignMesa('mozo-1', 'mesa-9', OWNER)
@@ -164,14 +165,23 @@ describe('MozosService', () => {
 
     it('si la mesa ya estaba asignada (falla la clave única) responde 409', async () => {
       // Arrange
-      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST })
-      prisma.mozoMesa.create.mockRejectedValue(new Error('Unique constraint failed'))
+      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST, activo: true })
+      prisma.mozoMesa.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }),
+      )
 
       // Act
       const asignacion = service.assignMesa('mozo-1', 'mesa-1', OWNER)
 
       // Assert
       await expect(asignacion).rejects.toThrow(new ConflictException('El mozo ya tiene asignada esa mesa'))
+    })
+
+    it('cualquier otro error al asignar no se toma como "ya la tiene"', async () => {
+      prisma.mesa.findUnique.mockResolvedValue({ id: 'mesa-1', restauranteId: REST, activo: true })
+      prisma.mozoMesa.create.mockRejectedValue(new Error('se cortó la conexión'))
+
+      await expect(service.assignMesa('mozo-1', 'mesa-1', OWNER)).rejects.toThrow('se cortó la conexión')
     })
 
     it('desasignar una mesa que no estaba asignada responde 404 y no borra nada', async () => {

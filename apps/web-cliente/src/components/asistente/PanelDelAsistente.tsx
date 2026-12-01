@@ -242,6 +242,7 @@ export default function PanelDelAsistente({ abierto, onCerrar, restauranteId, no
   const abrir = useAsistenteStore((s) => s.abrir)
   const preguntar = useAsistenteStore((s) => s.preguntar)
   const reintentar = useAsistenteStore((s) => s.reintentar)
+  const liberarBloqueo = useAsistenteStore((s) => s.liberarBloqueo)
   // Hasta que se carga la vigente (el efecto de abajo), no se muestra otra: la de otro restaurante, o la de este de antes
   // de pasar por la carta de otro.
   const cargado = useAsistenteStore((s) => esLaConversacionVigente(s, restauranteId))
@@ -272,6 +273,14 @@ export default function PanelDelAsistente({ abierto, onCerrar, restauranteId, no
 
   const [texto, setTexto] = useState('')
   const [avisoDelCampo, setAvisoDelCampo] = useState('')
+
+  // Un bloqueo del día o del local no dura hasta recargar: al volver a abrir el chat se levanta, y la pregunta que no se pudo
+  // mandar vuelve al campo (B-103). El de la mesa no se levanta. Va después del efecto que carga la conversación.
+  useEffect(() => {
+    if (!visible) return
+    const devuelta = liberarBloqueo(restauranteId)
+    if (devuelta) setTexto((actual) => actual || devuelta)
+  }, [visible, liberarBloqueo, restauranteId])
   const idTitulo = useId()
   const dialogoRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)

@@ -20,6 +20,14 @@ export interface ConfiguracionDelAsistente {
   ventanaPorIpSegundos: number
   /** Preguntas por día UTC, entre todos los restaurantes: la N+1 es `503 no_disponible_hoy`. */
   maxPreguntasDia: number
+  /** Preguntas por día UTC de un restaurante: el que llega a su tope no deja sin asistente a los demás (B-91). */
+  maxPreguntasDiaPorRestaurante: number
+  /** Preguntas por día de una IP sin token de mesa, además de la ventana corta: la N+1 es `429 limite_ip` (B-91). */
+  maxPreguntasDiaPorIp: number
+  /** Cuánto se espera al modelo, en milisegundos, antes de darlo por colgado. */
+  timeoutMs: number
+  /** A los cuántos días se borran las preguntas y respuestas guardadas (B-94). */
+  retencionDias: number
 }
 
 /** Un entero mayor que cero de la env; si falta o no lo es, el valor por defecto. */
@@ -38,5 +46,9 @@ export function configuracionDelAsistente(): ConfiguracionDelAsistente {
     limitePorIp: enteroPositivo('ASISTENTE_THROTTLE_LIMITE', 10),
     ventanaPorIpSegundos: enteroPositivo('ASISTENTE_THROTTLE_TTL', 900),
     maxPreguntasDia: enteroPositivo('ASISTENTE_MAX_PREGUNTAS_DIA', 300),
+    maxPreguntasDiaPorRestaurante: enteroPositivo('ASISTENTE_MAX_PREGUNTAS_DIA_RESTAURANTE', 100),
+    maxPreguntasDiaPorIp: enteroPositivo('ASISTENTE_MAX_PREGUNTAS_DIA_IP', 30),
+    timeoutMs: enteroPositivo('ASISTENTE_TIMEOUT_MS', 30_000),
+    retencionDias: enteroPositivo('ASISTENTE_RETENCION_DIAS', 90),
   }
 }

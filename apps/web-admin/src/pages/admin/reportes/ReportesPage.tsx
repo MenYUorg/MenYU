@@ -120,17 +120,21 @@ export function ReportesPage() {
     const { desde, hasta } = calcRange(periodo)
     setLoading(true)
     setHoveredBar(null)
+    // Si cambia el período antes de que llegue, la respuesta se descarta (B-71)
+    let vigente = true
 
     void Promise.allSettled([
       api.reportes.ventasHoy(selectedRestauranteId, desde, hasta),
       api.reportes.topItems(selectedRestauranteId, 10, desde, hasta),
       api.reportes.ventasPorDia(selectedRestauranteId, desde, hasta),
     ]).then(([resumenRes, topRes, porDiaRes]) => {
+      if (!vigente) return
       if (resumenRes.status === 'fulfilled') setResumen(resumenRes.value)
       if (topRes.status === 'fulfilled')     setTopItems(topRes.value)
       if (porDiaRes.status === 'fulfilled')  setVentasDia(porDiaRes.value)
       setLoading(false)
     })
+    return () => { vigente = false }
   }, [selectedRestauranteId, periodo])
 
   // ── Derived chart data ─────────────────────────────────────────────────────

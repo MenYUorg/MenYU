@@ -32,6 +32,11 @@ function servidor(url: string, opciones: RequestInit): Response {
     if (metodo === 'PUT') informacion = { ...informacion, ...cuerpo }
     return respuesta(informacion)
   }
+  if (url.startsWith(`${URL_PREGUNTAS}/`) && metodo === 'PUT') {
+    const id = url.slice(URL_PREGUNTAS.length + 1)
+    preguntas = preguntas.map((p) => (p.id === id ? ({ ...p, ...cuerpo } as PreguntaFrecuente) : p))
+    return respuesta(preguntas.find((p) => p.id === id))
+  }
   if (url === URL_PREGUNTAS) {
     if (metodo === 'POST') {
       const nueva = { id: `faq-${preguntas.length + 1}`, ...cuerpo, createdAt: '2026-11-01T12:00:00.000Z', updatedAt: '2026-11-01T12:00:00.000Z' }
@@ -85,8 +90,49 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** El pedido a esa ruta no responde hasta que el test llame a `soltar()`: para escribir mientras se guarda. */
+function retenerEl(metodo: string, url: string) {
+  let soltar!: () => void
+  const espera = new Promise<void>((resolver) => {
+    soltar = resolver
+  })
+  fetchFalso.mockImplementation((u: string, opciones: RequestInit) =>
+    u === url && opciones.method === metodo ? espera.then(() => servidor(u, opciones)) : Promise.resolve(servidor(u, opciones)),
+  )
+  return soltar
+}
+
+const unaPregunta = (n: number): PreguntaFrecuente => ({
+  id: `faq-${n}`,
+  pregunta: `Pregunta ${n}`,
+  respuesta: `Respuesta ${n}`,
+  createdAt: '2026-11-01T10:00:00.000Z',
+  updatedAt: '2026-11-01T10:00:00.000Z',
+})
+
 describe('AsistentePage', () => {
   describe('información del local', () => {
+    // B-104: al terminar de guardar, el formulario se pisaba con lo que había devuelto la API y se perdía lo escrito en el medio.
+    it('lo que se escribe mientras se guarda no se pierde', async () => {
+      const soltar = retenerEl('PUT', URL_INFORMACION)
+      const user = userEvent.setup()
+      await abrir()
+      const info = tarjeta('Información del local')
+      await user.type(info.getByLabelText('Formas de pago'), ' y débito')
+      await user.click(info.getByRole('button', { name: 'Guardar información' }))
+      await user.type(info.getByLabelText('Formas de pago'), ' y Mercado Pago')
+      await user.type(info.getByLabelText('Horarios'), ' (feriados cerrado)')
+
+      soltar()
+
+      expect(await info.findByText('Información guardada')).toBeInTheDocument()
+      expect(info.getByLabelText('Formas de pago')).toHaveValue('Efectivo y débito y Mercado Pago')
+      expect(info.getByLabelText('Horarios')).toHaveValue('Martes a domingo de 12 a 24 (feriados cerrado)')
+      // Lo escrito después de mandar sigue sin guardar: el botón queda listo para guardarlo.
+      expect(info.getByRole('button', { name: 'Guardar información' })).toBeEnabled()
+      expect(enviados('PUT', URL_INFORMACION)).toEqual([expect.objectContaining({ formasPago: 'Efectivo y débito' })])
+    })
+
     it('carga lo guardado y manda el tri-estado de los servicios y los textos vacíos como null', async () => {
       const user = userEvent.setup()
       await abrir()
@@ -165,6 +211,88 @@ describe('AsistentePage', () => {
   })
 
   describe('preguntas frecuentes', () => {
+    // B-104: al agregar una pregunta se vaciaba el formulario entero, también lo escrito mientras se guardaba.
+    it('lo que se escribe mientras se agrega una pregunta no se pierde', async () => {
+      const soltar = retenerEl('POST', URL_PREGUNTAS)
+      const user = userEvent.setup()
+      await abrir()
+      const faqs = tarjeta('Preguntas frecuentes')
+      await user.type(faqs.getByLabelText('Pregunta'), '¿Tienen delivery?')
+      await user.type(faqs.getByLabelText('Respuesta'), 'No, solo para llevar.')
+      await user.click(faqs.getByRole('button', { name: 'Agregar pregunta' }))
+      await user.type(faqs.getByLabelText('Respuesta'), ' Pero tenemos mesas afuera.')
+
+      soltar()
+
+      expect(await faqs.findByText('¿Tienen delivery?')).toBeInTheDocument()
+      expect(faqs.getByLabelText('Pregunta')).toHaveValue('¿Tienen delivery?')
+      expect(faqs.getByLabelText('Respuesta')).toHaveValue('No, solo para llevar. Pero tenemos mesas afuera.')
+      expect(enviados('POST', URL_PREGUNTAS)).toEqual([{ pregunta: '¿Tienen delivery?', respuesta: 'No, solo para llevar.' }])
+    })
+
+    it('edita una pregunta: el formulario arranca con lo guardado y solo deja guardar si cambió', async () => {
+      preguntas = [unaPregunta(1)]
+      const user = userEvent.setup()
+      await abrir()
+      const faqs = tarjeta('Preguntas frecuentes')
+      await user.click(faqs.getByRole('button', { name: 'Editar «Pregunta 1»' }))
+      const fila = within(faqs.getByRole('listitem'))
+      expect(fila.getByLabelText('Pregunta')).toHaveValue('Pregunta 1')
+      expect(fila.getByLabelText('Respuesta')).toHaveValue('Respuesta 1')
+      expect(fila.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled()
+
+      await user.type(fila.getByLabelText('Respuesta'), ' Editada.')
+      await user.click(fila.getByRole('button', { name: 'Guardar cambios' }))
+
+      expect(await faqs.findByText('Respuesta 1 Editada.')).toBeInTheDocument()
+      expect(enviados('PUT', `${URL_PREGUNTAS}/faq-1`)).toEqual([{ pregunta: 'Pregunta 1', respuesta: 'Respuesta 1 Editada.' }])
+    })
+
+    // B-98: al asistente solo entran las primeras 30; el panel no lo decía.
+    it('dice cuántas preguntas van de las 30 que entran al asistente', async () => {
+      preguntas = [unaPregunta(1), unaPregunta(2)]
+      await abrir()
+
+      expect(tarjeta('Preguntas frecuentes').getByText('Cargaste 2 de 30 preguntas.')).toBeInTheDocument()
+      expect(tarjeta('Preguntas frecuentes').getByRole('button', { name: 'Agregar pregunta' })).toBeInTheDocument()
+    })
+
+    it('con las 30 cargadas no deja agregar otra y dice qué hacer', async () => {
+      preguntas = Array.from({ length: 30 }, (_, i) => unaPregunta(i + 1))
+      await abrir()
+      const faqs = tarjeta('Preguntas frecuentes')
+
+      expect(faqs.getByText('Cargaste 30 de 30 preguntas.')).toBeInTheDocument()
+      expect(faqs.getByText(/Llegaste al máximo de 30 preguntas\. Borrá alguna para agregar otra\./)).toBeInTheDocument()
+      expect(faqs.queryByRole('button', { name: 'Agregar pregunta' })).not.toBeInTheDocument()
+      expect(faqs.queryByLabelText('Respuesta')).not.toBeInTheDocument()
+    })
+
+    it('un local que ya tenía más de 30 ve que el asistente usa solo las primeras 30, no un "35 de 30"', async () => {
+      preguntas = Array.from({ length: 35 }, (_, i) => unaPregunta(i + 1))
+      await abrir()
+      const faqs = tarjeta('Preguntas frecuentes')
+
+      expect(faqs.getByText('Cargaste 35 preguntas: el asistente usa solo las primeras 30.')).toBeInTheDocument()
+      expect(faqs.queryByText(/35 de 30/)).not.toBeInTheDocument()
+      expect(faqs.queryByRole('button', { name: 'Agregar pregunta' })).not.toBeInTheDocument()
+    })
+
+    it('si el servidor dice que ya hay 30 (otra pestaña), muestra su mensaje', async () => {
+      fallas[`POST ${URL_PREGUNTAS}`] = {
+        status: 409,
+        cuerpo: { statusCode: 409, message: 'Podés cargar hasta 30 preguntas frecuentes. Borrá alguna para agregar otra.' },
+      }
+      const user = userEvent.setup()
+      await abrir()
+      const faqs = tarjeta('Preguntas frecuentes')
+      await user.type(faqs.getByLabelText('Pregunta'), '¿Tienen delivery?')
+      await user.type(faqs.getByLabelText('Respuesta'), 'No, solo para llevar.')
+      await user.click(faqs.getByRole('button', { name: 'Agregar pregunta' }))
+
+      expect(await faqs.findByRole('alert')).toHaveTextContent('Podés cargar hasta 30 preguntas frecuentes')
+    })
+
     it('lista las cargadas y agrega una nueva', async () => {
       preguntas = [{
         id: 'faq-1',

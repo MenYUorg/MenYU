@@ -84,7 +84,8 @@ describe('DashboardPage', () => {
     expect(screen.getByText('No hay mesas configuradas')).toBeInTheDocument()
   })
 
-  it('el gráfico va de 12 a 22 h, proporcional a la hora con más ventas (las de fuera de rango no cuentan)', async () => {
+  it('el gráfico va de 12 a 22 h, proporcional a la hora con más ventas', async () => {
+    reportes.ventasPorHora.mockResolvedValue([{ hora: 13, total: 40000 }, { hora: 20, total: 100000 }, { hora: 21, total: 1 }] as never)
     await abrir()
 
     const alturas = barras()
@@ -95,6 +96,19 @@ describe('DashboardPage', () => {
     expect(alturas[0]).toBe('0%')
     expect(screen.getByText('12h')).toBeInTheDocument()
     expect(screen.getByText('22h')).toBeInTheDocument()
+  })
+
+  // B-83 de docs/calidad/revision-bugs: lo vendido fuera de 12 a 22 no se veía en el gráfico
+  it('con ventas fuera de ese horario el gráfico se estira hasta ellas', async () => {
+    reportes.ventasPorHora.mockResolvedValue([{ hora: 10, total: 50 }, { hora: 23, total: 100 }] as never)
+    await abrir()
+
+    const alturas = barras()
+    expect(alturas).toHaveLength(14)
+    expect(alturas[0]).toBe('50%')
+    expect(alturas[13]).toBe('100%')
+    expect(screen.getByText('10h')).toBeInTheDocument()
+    expect(screen.getByText('23h')).toBeInTheDocument()
   })
 
   it('el top 5 completa con guiones los lugares vacíos', async () => {

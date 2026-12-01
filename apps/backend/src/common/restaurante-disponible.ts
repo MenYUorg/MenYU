@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common'
 import type { Prisma } from '@prisma/client'
 
 /**
@@ -12,4 +13,9 @@ export const SELECT_DISPONIBILIDAD = { activo: true, marca: { select: { activo: 
 
 export function restauranteDisponible(restaurante: { activo: boolean; marca: { activo: boolean } }): boolean {
   return restaurante.activo && restaurante.marca.activo
+}
+
+/** 403 si el restaurante o su marca están dados de baja. */
+export function exigirRestauranteDisponible(restaurante: { activo: boolean; marca: { activo: boolean } }): void {
+  if (!restauranteDisponible(restaurante)) throw new ForbiddenException('Este restaurante no está disponible')
 }

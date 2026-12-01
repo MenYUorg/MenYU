@@ -17,6 +17,8 @@ Object.assign(process.env, {
   SUPABASE_URL: 'http://127.0.0.1:9',
   SUPABASE_SERVICE_ROLE_KEY: 'e2e-clave-falsa',
   GOOGLE_GENERATIVE_AI_API_KEY: '',
+  // El huso de Railway y del CI: sin esto, en una máquina en Argentina pasaría un error con el corte del día (B-63).
+  TZ: 'UTC',
 })
 
 const HOSTS_LOCALES = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])

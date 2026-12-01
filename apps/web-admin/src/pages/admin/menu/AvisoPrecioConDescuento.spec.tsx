@@ -54,6 +54,13 @@ describe('AvisoPrecioConDescuento', () => {
     expect(screen.queryByText(/tiene que ser mayor al precio con descuento \(/)).not.toBeInTheDocument()
   })
 
+  // B-61: "3.000" son tres mil, no tres
+  it('lee el precio base en formato argentino', () => {
+    renderAviso('3.000')
+
+    expect(screen.getByText(/pasa a ser de/)).toHaveTextContent('-50%')
+  })
+
   it('acepta precios con decimales en el precio base', () => {
     renderAviso('1999.5')
 

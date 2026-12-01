@@ -7,6 +7,7 @@ import { useMenuStore } from '../../../store/menuStore'
 import { api } from '../../../services/api'
 import { motivoPrecioBaseIncompatible } from '../../../utils/descuento'
 import { mensajeDeLaApi } from '../../../utils/mensajeDeError'
+import { mostrarPrecio, parsearPrecio, textoDePrecio } from '../../../utils/precio'
 import { AvisoPrecioConDescuento } from './AvisoPrecioConDescuento'
 import { DatosAsistenteFields } from './DatosAsistenteFields'
 import {
@@ -43,6 +44,31 @@ interface IngredienteLocal {
   cantidadMax:   number
 }
 
+/* ── "Precio extra" y "Máx.": se escriben y se guardan al salir del campo (B-67) ── */
+type CampoNumerico = 'precioExtra' | 'cantidadMax'
+const CAMPOS_NUMERICOS: CampoNumerico[] = ['precioExtra', 'cantidadMax']
+// El mismo tope que el backend (common/topes-de-la-carta.ts, que no puede importar los paquetes compartidos)
+const MAX_UNIDADES = 1000
+const AVISO_DEL_CAMPO: Record<CampoNumerico, string> = {
+  precioExtra: 'El precio extra no es válido: escribilo como 1500, 1.500 o 1.500,50.',
+  cantidadMax: `El máximo tiene que ser un número entero desde 1 hasta ${MAX_UNIDADES}.`,
+}
+
+/** El número que dice un campo; vacío es lo mínimo (sin precio extra, o de a una unidad). null si no se entiende. */
+function leerCampo(campo: CampoNumerico, texto: string): number | null {
+  const limpio = texto.trim()
+  if (campo === 'precioExtra') return limpio === '' ? 0 : parsearPrecio(limpio)
+  if (limpio === '') return 1
+  const unidades = /^\d+$/.test(limpio) ? Number(limpio) : 0
+  return unidades >= 1 && unidades <= MAX_UNIDADES ? unidades : null
+}
+
+/** Cómo se muestra un valor ya guardado: el precio con sus puntos de miles, para que se vea cuánto quedó. */
+const textoDelCampo = (campo: CampoNumerico, valor: number) =>
+  campo === 'precioExtra' ? mostrarPrecio(valor).slice(1) : String(valor)
+
+const motivoDelRechazo = (e: unknown) => mensajeDeLaApi(e, 'probá de nuevo')
+
 /* ── component ──────────────────────────────────────────────────────────── */
 export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
   const { selectedRestauranteId } = useContextStore()
@@ -51,7 +77,7 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
     ingredientes: ingredientesStore,
     createItem, updateItem, deleteItem,
     uploadItemImage, deleteItemImage,
-    createIngrediente,
+    createIngrediente, refrescarItem, avisarError,
   } = useMenuStore()
 
   const isEdit = item !== null
@@ -94,6 +120,12 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
   const [showIngSearch, setShowIngSearch]             = useState(false)
   const [ingQuery, setIngQuery]                       = useState('')
   const [creatingIng, setCreatingIng]                 = useState(false)
+  // Lo que se está escribiendo en "Precio extra" y "Máx.", por ingrediente, hasta salir del campo
+  const [borradores, setBorradores] = useState<Record<string, Partial<Record<CampoNumerico, string>>>>({})
+  // Lo que se está mandando de un plato existente, y si el formulario sigue abierto cuando contesta el servidor
+  const guardadosEnCurso = useRef(new Set<Promise<boolean>>())
+  const formularioAbierto = useRef(open)
+  useEffect(() => { formularioAbierto.current = open }, [open])
 
   /* ── datos para el asistente ── */
   const [datosAsistente, setDatosAsistente] = useState(FORMULARIO_DATOS_VACIO)
@@ -111,6 +143,7 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
     setPendingImage(null)
     setShowIngSearch(false)
     setIngQuery('')
+    setBorradores({})
     setDatosAsistente(formularioDesdeItem(item))
     setPlatoCreadoId(null)
     if (item) {
@@ -118,7 +151,7 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
       setDescripcion(item.descripcion ?? '')
       setCategoriaId(item.categoriaId ?? '')
       setComandaId(item.comandaId ?? '')
-      setPrecio(String(item.precioBase))
+      setPrecio(textoDePrecio(item.precioBase))
       setPreviewUrl(item.imagenUrl ?? null)
       setSelectedClasificaciones(
         (item.clasificaciones ?? []).map((ic) => ic.clasificacionId),
@@ -212,6 +245,44 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
     }
   }
 
+  /* ── cambios de un plato que ya existe: se guardan en el momento ── */
+  /**
+   * Si falla se avisa y se deshace en el formulario; en los dos casos la lista vuelve a pedir el plato, para que al
+   * reabrirlo se vea lo que quedó guardado (B-66). `true` si se guardó.
+   */
+  const guardarAlMomento = async (accion: () => Promise<unknown>, queFallo: string, deshacer?: () => void) => {
+    if (!item) return true
+    setError(null)
+    const intento = async () => {
+      try {
+        await accion()
+        return true
+      } catch (e) {
+        deshacer?.()
+        const aviso = `${queFallo}: ${motivoDelRechazo(e)}`
+        // Con el formulario ya cerrado, el aviso va a la pantalla del menú
+        if (formularioAbierto.current) setError(aviso)
+        else avisarError(aviso)
+        return false
+      } finally {
+        await refrescarItem(item.id)
+      }
+    }
+    const guardado = intento()
+    guardadosEnCurso.current.add(guardado)
+    const seGuardo = await guardado
+    guardadosEnCurso.current.delete(guardado)
+    return seGuardo
+  }
+
+  const nombreDeDieta = (id: string) => clasificaciones.find((c) => c.id === id)?.nombre ?? 'la dieta'
+
+  const cambiarIngrediente = (ingredienteId: string, cambios: Partial<IngredienteLocal>) =>
+    setIngredientesLocales((prev) => prev.map((i) => (i.ingredienteId === ingredienteId ? { ...i, ...cambios } : i)))
+
+  const descartarLoEscrito = (ingredienteId: string) =>
+    setBorradores((prev) => ({ ...prev, [ingredienteId]: {} }))
+
   /* ── clasificaciones ── */
   const handleToggleClasificacion = async (clasificacionId: string) => {
     const wasSelected = selectedClasificaciones.includes(clasificacionId)
@@ -219,14 +290,15 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
       wasSelected ? prev.filter((id) => id !== clasificacionId) : [...prev, clasificacionId],
     )
     if (item) {
-      try {
-        if (wasSelected) await api.clasificaciones.removeFromItem(item.id, clasificacionId)
-        else             await api.clasificaciones.addToItem(item.id, clasificacionId)
-      } catch {
-        setSelectedClasificaciones((prev) =>
+      await guardarAlMomento(
+        () => wasSelected
+          ? api.clasificaciones.removeFromItem(item.id, clasificacionId)
+          : api.clasificaciones.addToItem(item.id, clasificacionId),
+        `No se pudo ${wasSelected ? 'quitar' : 'agregar'} «${nombreDeDieta(clasificacionId)}»`,
+        () => setSelectedClasificaciones((prev) =>
           wasSelected ? [...prev, clasificacionId] : prev.filter((id) => id !== clasificacionId),
-        )
-      }
+        ),
+      )
     }
   }
 
@@ -240,55 +312,64 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
         ? { esOriginal: true, esRemovible: true, esAgregable: false, precioExtra: 0 }
         : { esOriginal: false, esRemovible: false, esAgregable: true }
 
-    setIngredientesLocales((prev) =>
-      prev.map((i) => (i.ingredienteId === ingredienteId ? { ...i, ...next } : i)),
-    )
+    const antes = ingredientesLocales.find((i) => i.ingredienteId === ingredienteId)
+    cambiarIngrediente(ingredienteId, next)
+    descartarLoEscrito(ingredienteId)
 
-    if (item) {
-      const row = ingredientesLocales.find((i) => i.ingredienteId === ingredienteId)
-      if (row?.assocId) {
-        const apiData =
-          flag === 'esRemovible'
-            ? { esOriginal: true, esRemovible: true, esAgregable: false, precioExtra: 0 }
-            : { esRemovible: false, esAgregable: true }
-        await api.items.updateIngrediente(item.id, row.assocId, apiData).catch(() => undefined)
-      }
+    if (item && antes?.assocId) {
+      const assocId = antes.assocId
+      const apiData =
+        flag === 'esRemovible'
+          ? { esOriginal: true, esRemovible: true, esAgregable: false, precioExtra: 0 }
+          : { esRemovible: false, esAgregable: true }
+      await guardarAlMomento(
+        () => api.items.updateIngrediente(item.id, assocId, apiData),
+        `No se pudo guardar el cambio en «${antes.nombre}»`,
+        () => cambiarIngrediente(ingredienteId, antes),
+      )
     }
   }
 
-  const handleUpdateNumber = async (
-    ingredienteId: string,
-    field: 'precioExtra' | 'cantidadMax',
-    value: number,
-  ) => {
-    setIngredientesLocales((prev) =>
-      prev.map((i) => (i.ingredienteId === ingredienteId ? { ...i, [field]: value } : i)),
-    )
-    if (item) {
-      const row = ingredientesLocales.find((i) => i.ingredienteId === ingredienteId)
-      if (row?.assocId) {
-        const apiData: { precioExtra?: number; cantidadMax?: number } =
-          field === 'precioExtra' ? { precioExtra: value } : { cantidadMax: value }
-        await api.items.updateIngrediente(item.id, row.assocId, apiData).catch(() => undefined)
-      }
+  const escribirCampo = (ingredienteId: string, campo: CampoNumerico, texto: string) =>
+    setBorradores((prev) => ({ ...prev, [ingredienteId]: { ...prev[ingredienteId], [campo]: texto } }))
+
+  const confirmarCampo = async (ing: IngredienteLocal, campo: CampoNumerico) => {
+    const texto = borradores[ing.ingredienteId]?.[campo]
+    if (texto === undefined) return
+    const valor = leerCampo(campo, texto)
+    // Lo que no se entiende queda escrito: se puede corregir, y "Guardar" no lo cambia por otra cosa sin avisar
+    if (valor === null) { setError(AVISO_DEL_CAMPO[campo]); return }
+    setBorradores((prev) => ({ ...prev, [ing.ingredienteId]: { ...prev[ing.ingredienteId], [campo]: undefined } }))
+    if (valor === ing[campo]) return
+    cambiarIngrediente(ing.ingredienteId, { [campo]: valor })
+    if (item && ing.assocId) {
+      const assocId = ing.assocId
+      await guardarAlMomento(
+        () => api.items.updateIngrediente(item.id, assocId, { [campo]: valor }),
+        `No se pudo guardar el cambio en «${ing.nombre}»`,
+        () => cambiarIngrediente(ing.ingredienteId, { [campo]: ing[campo] }),
+      )
     }
   }
 
   const handleRemoveIng = async (ingredienteId: string) => {
     const row = ingredientesLocales.find((i) => i.ingredienteId === ingredienteId)
     if (item && row?.assocId) {
-      await api.items.removeIngrediente(item.id, row.assocId).catch(() => undefined)
+      const assocId = row.assocId
+      const quitado = await guardarAlMomento(
+        () => api.items.removeIngrediente(item.id, assocId),
+        `No se pudo quitar «${row.nombre}»`,
+      )
+      if (!quitado) return
     }
+    descartarLoEscrito(ingredienteId)
     setIngredientesLocales((prev) => prev.filter((i) => i.ingredienteId !== ingredienteId))
   }
 
-  const handleSelectIngrediente = async (ingredienteId: string) => {
-    const nombre = ingredientesStore.find((i) => i.id === ingredienteId)?.nombre ?? '—'
-    setShowIngSearch(false)
-    setIngQuery('')
-
-    if (item) {
-      const updated = await api.items.addIngrediente(item.id, {
+  /** Asocia un ingrediente a un plato que ya existe y muestra la lista como quedó en el servidor. */
+  const asociarAlPlato = (platoId: string, ingredienteId: string, nombreDelIngrediente: string) =>
+    guardarAlMomento(async () => {
+      const updated = await api.items.addIngrediente(platoId, {
         ingredienteId,
         esOriginal:  false,
         cantidad:    1,
@@ -297,10 +378,17 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
         precioExtra: 0,
         cantidadMin: 0,
         cantidadMax: 1,
-      }).catch(() => null)
-      if (updated) {
-        setIngredientesLocales((updated.ingredientes ?? []).map((ii) => mapToLocal(ii, ingredientesStore)))
-      }
+      })
+      setIngredientesLocales((updated.ingredientes ?? []).map((ii) => mapToLocal(ii, ingredientesStore)))
+    }, `No se pudo agregar «${nombreDelIngrediente}»`)
+
+  const handleSelectIngrediente = async (ingredienteId: string) => {
+    const nombre = ingredientesStore.find((i) => i.id === ingredienteId)?.nombre ?? '—'
+    setShowIngSearch(false)
+    setIngQuery('')
+
+    if (item) {
+      await asociarAlPlato(item.id, ingredienteId, nombre)
     } else {
       setIngredientesLocales((prev) => [
         ...prev,
@@ -313,32 +401,21 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
     const nombre = ingQuery.trim()
     if (!nombre || !selectedRestauranteId) return
     setCreatingIng(true)
+    setError(null)
     try {
       const created = await createIngrediente({ nombre, restauranteId: selectedRestauranteId })
       setShowIngSearch(false)
       setIngQuery('')
       if (item) {
-        const updated = await api.items.addIngrediente(item.id, {
-          ingredienteId: created.id,
-          esOriginal:    false,
-          cantidad:      1,
-          esRemovible:   false,
-          esAgregable:   false,
-          precioExtra:   0,
-          cantidadMin:   0,
-          cantidadMax:   1,
-        }).catch(() => null)
-        if (updated) {
-          setIngredientesLocales((updated.ingredientes ?? []).map((ii) => mapToLocal(ii, ingredientesStore)))
-        }
+        await asociarAlPlato(item.id, created.id, created.nombre)
       } else {
         setIngredientesLocales((prev) => [
           ...prev,
           { assocId: null, ingredienteId: created.id, nombre: created.nombre, esOriginal: false, esRemovible: false, esAgregable: false, precioExtra: 0, cantidadMax: 1 },
         ])
       }
-    } catch {
-      // silent
+    } catch (e) {
+      setError(`No se pudo crear «${nombre}»: ${motivoDelRechazo(e)}`)
     } finally {
       setCreatingIng(false)
     }
@@ -372,8 +449,8 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
 
     const trimmedNombre = nombre.trim()
     if (!trimmedNombre) { setError('El nombre del plato es obligatorio'); return }
-    const precioNum = parseFloat(precio)
-    if (isNaN(precioNum) || precioNum < 0) { setError('Ingresá un precio válido'); return }
+    const precioNum = parsearPrecio(precio)
+    if (precioNum === null) { setError('Ingresá un precio válido'); return }
 
     // Con un descuento activo, el precio base nuevo tiene que seguir siendo mayor al precio con descuento.
     const motivoDescuento = item ? motivoPrecioBaseIncompatible(precioNum, item.precioDescuento) : null
@@ -383,17 +460,37 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
       setError('Todos los ingredientes deben ser removibles o agregables.')
       return
     }
+    // Un "Precio extra" o "Máx." mal escrito frena el guardado. Lo escrito sin haber salido del campo también cuenta
+    const ingredientes = ingredientesLocales.map((ing) => ({ ...ing }))
+    for (const ing of ingredientes.filter((i) => i.esAgregable)) {
+      for (const campo of CAMPOS_NUMERICOS) {
+        const texto = borradores[ing.ingredienteId]?.[campo]
+        if (texto === undefined) continue
+        const valor = leerCampo(campo, texto)
+        if (valor === null) { setError(AVISO_DEL_CAMPO[campo]); return }
+        ing[campo] = valor
+      }
+    }
     if (motivoAsistente) { setError(motivoAsistente); return }
     if (!selectedRestauranteId) return
 
     setSaving(true)
+    // Lo que se mandó al salir de un campo puede estar en camino: si falla, no se cierra encima del aviso
+    const anteriores = await Promise.all([...guardadosEnCurso.current])
+    if (anteriores.includes(false)) { setSaving(false); return }
     setError(null)
     let creadoId: string | null = null
+    // Lo que no se pudo guardar de un plato recién creado: se avisa en la pantalla, con su nombre (B-66)
+    const sinGuardar: string[] = []
+    const intentar = async (que: string, accion: () => Promise<unknown>) => {
+      try { await accion() } catch { sinGuardar.push(que) }
+    }
     try {
       if (item) {
         await updateItem(item.id, {
           nombre:      trimmedNombre,
-          descripcion: descripcion.trim() || undefined,
+          // null la borra: sin mandarla, quedaba la anterior (B-79)
+          descripcion: descripcion.trim() || null,
           categoriaId: categoriaId || null,
           // Solo si cambió: así una comanda hoy inactiva (o que no vino del servidor) se conserva al editar otros campos.
           ...(comandaId !== comandaOriginal ? { comandaId: comandaId || null } : {}),
@@ -413,31 +510,30 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
           disponible:    true,
         })
         if (pendingImage) {
-          await uploadItemImage(nuevoItem.id, pendingImage).catch(() => undefined)
+          await intentar('la foto', () => uploadItemImage(nuevoItem.id, pendingImage))
         }
-        if (selectedClasificaciones.length > 0) {
-          await Promise.all(
-            selectedClasificaciones.map((id) =>
-              api.clasificaciones.addToItem(nuevoItem.id, id).catch(() => undefined),
-            ),
-          )
-        }
-        if (ingredientesLocales.length > 0) {
-          await Promise.all(
-            ingredientesLocales.map((ing) =>
+        await Promise.all(
+          selectedClasificaciones.map((id) =>
+            intentar(`la dieta «${nombreDeDieta(id)}»`, () => api.clasificaciones.addToItem(nuevoItem.id, id)),
+          ),
+        )
+        await Promise.all(
+          ingredientes.map((ing) =>
+            intentar(`el ingrediente «${ing.nombre}»`, () =>
               api.items.addIngrediente(nuevoItem.id, {
                 ingredienteId: ing.ingredienteId,
-                esOriginal:    ing.esRemovible ? true : false,
+                esOriginal:    ing.esRemovible,
                 cantidad:      1,
                 esRemovible:   ing.esRemovible,
                 esAgregable:   ing.esAgregable,
                 precioExtra:   ing.precioExtra,
                 cantidadMin:   0,
                 cantidadMax:   ing.cantidadMax,
-              }).catch(() => undefined),
+              }),
             ),
-          )
-        }
+          ),
+        )
+        if (selectedClasificaciones.length > 0 || ingredientes.length > 0) await refrescarItem(nuevoItem.id)
         // `POST /items` no acepta los datos para el asistente: van en un PATCH. Este error no se traga: si no, el
         // dueño creería que quedaron guardados.
         if (hayDatosAsistente(datosAsistente)) {
@@ -454,6 +550,9 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
         setError(e instanceof Error ? e.message : 'Error al guardar')
       }
     } finally {
+      if (sinGuardar.length > 0) {
+        avisarError(`El plato se creó, pero no se pudo guardar: ${sinGuardar.join(', ')}. Abrilo para completarlo.`)
+      }
       setSaving(false)
     }
   }
@@ -465,6 +564,8 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
     try { await deleteItem(item.id); onClose() }
     catch (e) { setError(e instanceof Error ? e.message : 'Error al eliminar') }
   }
+
+  const precioLeido = parsearPrecio(precio)
 
   /* ── render ── */
   return (
@@ -623,6 +724,8 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
               </p>
             ) : (
               <select id={`${idCampo}-categoria`} value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} style={inputSt}>
+                {/* Sin esta opción, un plato sin categoría mostraba la primera y guardaba "ninguna" (B-80) */}
+                {!categoriaId && <option value="">{item ? 'Sin categoría' : 'Elegí una categoría'}</option>}
                 {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
               </select>
             )}
@@ -691,8 +794,15 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
             <label style={labelSt}>Precio base *</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 14, color: '#6b7280', fontFamily: 'Inter, sans-serif', flexShrink: 0 }}>$</span>
-              <input type="number" value={precio} onChange={(e) => setPrecio(e.target.value)} placeholder="0.00" min={0} step={0.01} style={inputSt} />
+              <input type="text" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} placeholder="0.00" style={inputSt} />
             </div>
+            {precio.trim() !== '' && (
+              <p style={{ margin: '4px 0 0', fontFamily: 'Inter, sans-serif', fontSize: 12, color: precioLeido === null ? '#dc2626' : '#6b7280' }}>
+                {precioLeido === null
+                  ? 'Escribilo como 1500, 1.500 o 1.500,50.'
+                  : <>Se va a guardar: <strong>{mostrarPrecio(precioLeido)}</strong></>}
+              </p>
+            )}
             {item?.precioDescuento != null && (
               <AvisoPrecioConDescuento
                 precioDescuento={item.precioDescuento}
@@ -786,11 +896,12 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                       <span style={{ fontFamily: 'Inter, sans-serif', fontSize: 12, color: '#6b7280' }}>Precio extra $</span>
                       <input
-                        type="number"
-                        value={ing.precioExtra}
-                        min={0}
-                        step={0.01}
-                        onChange={(e) => { void handleUpdateNumber(ing.ingredienteId, 'precioExtra', parseFloat(e.target.value) || 0) }}
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`Precio extra de ${ing.nombre}`}
+                        value={borradores[ing.ingredienteId]?.precioExtra ?? textoDelCampo('precioExtra', ing.precioExtra)}
+                        onChange={(e) => escribirCampo(ing.ingredienteId, 'precioExtra', e.target.value)}
+                        onBlur={() => { void confirmarCampo(ing, 'precioExtra') }}
                         style={{ width: 72, border: '1px solid #e5e7eb', borderRadius: 6, padding: '4px 6px', fontFamily: 'Inter, sans-serif', fontSize: 12, outline: 'none', color: '#111827', textAlign: 'right' }}
                       />
                     </div>
@@ -798,10 +909,12 @@ export function ItemFormModal({ open, onClose, item, canDelete }: Props) {
                       <span style={{ fontFamily: 'Inter, sans-serif', fontSize: 12, color: '#6b7280' }}>Máx.</span>
                       <input
                         type="number"
-                        value={ing.cantidadMax}
+                        aria-label={`Máximo de ${ing.nombre}`}
+                        value={borradores[ing.ingredienteId]?.cantidadMax ?? textoDelCampo('cantidadMax', ing.cantidadMax)}
                         min={1}
                         step={1}
-                        onChange={(e) => { void handleUpdateNumber(ing.ingredienteId, 'cantidadMax', parseInt(e.target.value, 10) || 1) }}
+                        onChange={(e) => escribirCampo(ing.ingredienteId, 'cantidadMax', e.target.value)}
+                        onBlur={() => { void confirmarCampo(ing, 'cantidadMax') }}
                         style={{ width: 52, border: '1px solid #e5e7eb', borderRadius: 6, padding: '4px 6px', fontFamily: 'Inter, sans-serif', fontSize: 12, outline: 'none', color: '#111827', textAlign: 'right' }}
                       />
                     </div>

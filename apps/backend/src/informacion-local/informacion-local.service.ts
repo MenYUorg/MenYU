@@ -66,12 +66,23 @@ export class InformacionLocalService {
       const roles = await this.acceso.rolesEnRestaurante(usuario.id, restauranteId)
       if (!roles.includes('OWNER')) throw new ForbiddenException(SOLO_EL_OWNER)
     }
-    const informacion = await this.prisma.informacionLocal.upsert({
-      where: { restauranteId },
-      create: { ...dto, restauranteId },
-      update: { ...dto },
-      select: INFORMACION_LOCAL_SELECT,
-    })
+    let informacion
+    try {
+      informacion = await this.prisma.informacionLocal.upsert({
+        where: { restauranteId },
+        create: { ...dto, restauranteId },
+        update: { ...dto },
+        select: INFORMACION_LOCAL_SELECT,
+      })
+    } catch (error) {
+      // Dos altas a la vez: el upsert de Prisma no es atómico y la segunda chocaba con la fila de la primera (B-111).
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
+      informacion = await this.prisma.informacionLocal.update({
+        where: { restauranteId },
+        data: { ...dto },
+        select: INFORMACION_LOCAL_SELECT,
+      })
+    }
     return { restauranteId, ...informacion }
   }
 }

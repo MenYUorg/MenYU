@@ -152,6 +152,9 @@ export function PagosMozo() {
     finally { setLoadingActivas(false) }
   }, [restauranteId])
 
+  // Al salir, el timer que borra el aviso "Pago registrado" no puede quedar vivo: saltaba con la pantalla ya desmontada.
+  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current) }, [])
+
   useEffect(() => { void fetchActivas() }, [fetchActivas])
 
   useEffect(() => {

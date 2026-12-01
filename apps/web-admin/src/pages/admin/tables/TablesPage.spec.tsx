@@ -176,6 +176,47 @@ describe('TablesPage', () => {
     })
   })
 
+  // B-70 de docs/calidad/revision-bugs: solo se volvían a pedir las sesiones de las que ya se veían ocupadas
+  describe('lo que cambia con la pantalla abierta', () => {
+    it('cada 30 s vuelve a pedir las mesas: se ve la que cobraron y la que se ocupó', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      sesionesApi.mesaActiva.mockResolvedValue(sesion(2, 5, 900))
+      await abrir()
+      mesasApi.list.mockResolvedValue([{ ...LIBRE, estado: 'ocupada' }, { ...OCUPADA, estado: 'libre' }])
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+
+      expect(within(tile('2')).getByText('Libre')).toBeInTheDocument()
+      expect(within(tile('1')).getByText('2 clientes')).toBeInTheDocument()
+    })
+
+    it('si cerrar falla, avisa, cierra la ventana y vuelve a pedir las mesas', async () => {
+      sesionesApi.cerrarMesa.mockRejectedValue(new Error('No hay sesión activa en esta mesa'))
+      await abrir()
+      mesasApi.list.mockResolvedValue([LIBRE, { ...OCUPADA, estado: 'libre' }])
+
+      fireEvent.click(within(tile('2')).getByRole('button', { name: 'Cerrar mesa' }))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sí, cerrar mesa' })) })
+
+      expect(screen.queryByText('¿Cerrar mesa 2?')).not.toBeInTheDocument()
+      expect(screen.getByText('No se pudo cerrar la mesa 2: No hay sesión activa en esta mesa')).toBeInTheDocument()
+      expect(within(tile('2')).getByText('Libre')).toBeInTheDocument()
+    })
+
+    // B-68: el backend no deja borrar una mesa con gente; el motivo quedaba tapado por la confirmación
+    it('si no se puede eliminar, la confirmación se cierra y se ve el motivo', async () => {
+      mesasApi.delete.mockRejectedValue(new Error('La mesa tiene gente: cobrala o cerrala antes de borrarla.'))
+      await abrir()
+      fireEvent.click(tile('1'))
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar mesa' }))
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sí, eliminar' })) })
+
+      expect(screen.queryByText('¿Eliminar mesa 1?')).not.toBeInTheDocument()
+      expect(screen.getByText('La mesa tiene gente: cobrala o cerrala antes de borrarla.')).toBeInTheDocument()
+    })
+  })
+
   describe('detalle de una mesa', () => {
     it('muestra el PIN y el QR; "Imprimir QR" lo abre en otra pestaña', async () => {
       const abrirVentana = vi.spyOn(window, 'open').mockImplementation(() => null)

@@ -336,7 +336,7 @@ describe('PedidosService', () => {
     function createTxPedidoMock() {
       return {
         sesionMesa: {
-          findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }),
+          findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa', mesa: { restaurante: { activo: true, marca: { activo: true } } } }),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
         itemMenu: { findFirst: jest.fn() },
@@ -559,7 +559,7 @@ describe('PedidosService', () => {
     beforeEach(() => {
       tx = {
         sesionMesa: {
-          findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa' }),
+          findUnique: jest.fn().mockResolvedValue({ id: 'ses-1', estado: 'activa', mesa: { restaurante: { activo: true, marca: { activo: true } } } }),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
         itemMenu: { findFirst: jest.fn(({ where }: any) => Promise.resolve(PLATOS[where.id])) },

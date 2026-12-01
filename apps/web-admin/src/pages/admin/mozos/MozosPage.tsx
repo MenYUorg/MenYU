@@ -409,7 +409,7 @@ function DetailContent({
   editTelefono, setEditTelefono,
   editLoading, editError,
   onAssign, onUnassign, onGuardar, onCancelEdit,
-  canEdit,
+  canEdit, errorDeMesa,
 }: {
   mozo: MozoItem
   mesasDelMozo: MesaAsignada[]
@@ -424,6 +424,7 @@ function DetailContent({
   onGuardar: () => void
   onCancelEdit: () => void
   canEdit: boolean
+  errorDeMesa: string
   /** Un mozo sin cuenta se puede borrar; con cuenta, el acceso se quita desde Personal (el backend da 409). */
 }) {
   const tileGrid: React.CSSProperties = {
@@ -445,6 +446,12 @@ function DetailContent({
         }}>
           Mesas asignadas
         </div>
+
+        {errorDeMesa && (
+          <p role="alert" style={{ margin: '-8px 0 16px', color: C.red, fontSize: 13, fontFamily: 'Inter, sans-serif' }}>
+            {errorDeMesa}
+          </p>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
 
@@ -630,6 +637,7 @@ export function MozosPage() {
   const [mesasDelMozo, setMesasDelMozo] = useState<MesaAsignada[]>([])
   const [editExpanded, setEditExpanded] = useState(false)
   const [confirmQuitarMesa, setConfirmQuitarMesa] = useState<{ mesaId: string; numero: string } | null>(null)
+  const [errorDeMesa,  setErrorDeMesa]  = useState('')
 
   const [editNombre,   setEditNombre]   = useState('')
   const [editTelefono, setEditTelefono] = useState('')
@@ -775,19 +783,21 @@ export function MozosPage() {
     setEditNombre(mozo.nombre)
     setEditTelefono(mozo.telefono ?? '')
     setEditError('')
+    setErrorDeMesa('')
   }
 
   /* ── mesa assign / unassign ──────────────────────────────────────────────── */
 
   async function handleAssignMesa(mesa: MesaConMozos) {
     if (!selectedMozo) return
+    setErrorDeMesa('')
     try {
       await api.mozos.assignMesa(selectedMozo.id, mesa.id)
       const nuevas = [...mesasDelMozo, { id: mesa.id, numero: mesa.numero, estado: mesa.estado }]
       setMesasDelMozo(nuevas)
       setMesasPorMozo((prev) => new Map(prev).set(selectedMozo.id, nuevas))
     } catch (e) {
-      console.error(e instanceof ApiError ? e.message : 'Error al asignar mesa')
+      setErrorDeMesa(e instanceof Error ? e.message : 'Error al asignar mesa')
     }
   }
 
@@ -799,13 +809,14 @@ export function MozosPage() {
     if (!selectedMozo || !confirmQuitarMesa) return
     const { mesaId } = confirmQuitarMesa
     setConfirmQuitarMesa(null)
+    setErrorDeMesa('')
     try {
       await api.mozos.unassignMesa(selectedMozo.id, mesaId)
       const nuevas = mesasDelMozo.filter((m) => m.id !== mesaId)
       setMesasDelMozo(nuevas)
       setMesasPorMozo((prev) => new Map(prev).set(selectedMozo.id, nuevas))
     } catch (e) {
-      console.error(e instanceof ApiError ? e.message : 'Error al quitar mesa')
+      setErrorDeMesa(e instanceof Error ? e.message : 'Error al quitar mesa')
     }
   }
 
@@ -1086,6 +1097,7 @@ export function MozosPage() {
               setEditError('')
             }}
             canEdit={isOwner}
+            errorDeMesa={errorDeMesa}
           />
         )}
       </div>

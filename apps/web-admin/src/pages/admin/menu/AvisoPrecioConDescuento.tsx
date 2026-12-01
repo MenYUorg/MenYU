@@ -1,4 +1,5 @@
 import { formatearPesos, motivoPrecioBaseIncompatible, porcentajeDesdePrecio } from '../../../utils/descuento'
+import { parsearPrecio } from '../../../utils/precio'
 
 interface AvisoPrecioConDescuentoProps {
   /** Precio con descuento que tiene hoy el plato. */
@@ -15,10 +16,9 @@ export function AvisoPrecioConDescuento({
   porcentajeDescuento,
   precioTexto,
 }: AvisoPrecioConDescuentoProps) {
-  const nuevoPrecio = parseFloat(precioTexto)
-  const hayPrecio = !Number.isNaN(nuevoPrecio) && nuevoPrecio >= 0
-  const motivo = hayPrecio ? motivoPrecioBaseIncompatible(nuevoPrecio, precioDescuento) : null
-  const nuevoPorcentaje = hayPrecio && !motivo ? porcentajeDesdePrecio(nuevoPrecio, precioDescuento) : null
+  const nuevoPrecio = parsearPrecio(precioTexto)
+  const motivo = nuevoPrecio === null ? null : motivoPrecioBaseIncompatible(nuevoPrecio, precioDescuento)
+  const nuevoPorcentaje = nuevoPrecio !== null && !motivo ? porcentajeDesdePrecio(nuevoPrecio, precioDescuento) : null
 
   return (
     <div

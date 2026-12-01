@@ -48,6 +48,11 @@ interface AsistenteStore {
   preguntar: (texto: string) => Promise<ResultadoDePreguntar>
   /** Vuelve a mandar la pregunta que falló, si su aviso lo ofrece. */
   reintentar: () => Promise<ResultadoDePreguntar>
+  /**
+   * Al volver a abrir el chat: levanta un bloqueo pasajero (el del día o el del local, no el de la mesa) y devuelve la pregunta
+   * que no se pudo mandar, para ponerla otra vez en el campo. Si no había nada que levantar, `null`.
+   */
+  liberarBloqueo: (restauranteId: string) => string | null
 }
 
 /** Cuántas preguntas tuvieron respuesta en la conversación. */
@@ -150,5 +155,13 @@ export const useAsistenteStore = create<AsistenteStore>()((set, get) => ({
     const { fallido, preguntar } = get()
     if (!fallido?.aviso.reintentable) return 'ignorada'
     return preguntar(fallido.pregunta)
+  },
+
+  liberarBloqueo: (restauranteId) => {
+    const estado = get()
+    const { fallido } = estado
+    if (!fallido?.aviso.bloquea || !fallido.aviso.pasajero || !esLaConversacionVigente(estado, restauranteId)) return null
+    set({ fallido: null })
+    return fallido.pregunta
   },
 }))

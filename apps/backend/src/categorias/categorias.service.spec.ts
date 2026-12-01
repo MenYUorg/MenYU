@@ -156,6 +156,17 @@ describe('CategoriasService', () => {
       prisma.categoriaMenu.findUnique.mockResolvedValue(ENTRADAS)
     })
 
+    // B-64 de docs/calidad/revision-bugs: sus platos quedaban sin categoría y desaparecían de la carta
+    it.each([
+      [1, 'La categoría tiene 1 plato. Pasalo a otra categoría antes de borrarla.'],
+      [3, 'La categoría tiene 3 platos. Pasalos a otra categoría antes de borrarla.'],
+    ])('con %i plato(s) responde 409 y no la borra', async (platos, mensaje) => {
+      prisma.itemMenu.count.mockResolvedValue(platos)
+
+      await expect(service.remove('cat-1', CUENTAS.OWNER_A)).rejects.toThrow(new ConflictException(mensaje))
+      expect(prisma.categoriaMenu.delete).not.toHaveBeenCalled()
+    })
+
     it('borra la categoría si el OWNER es de la marca', async () => {
       // Act
       await service.remove('cat-1', CUENTAS.OWNER_A)
