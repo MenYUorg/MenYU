@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { CryptoService } from '../common/crypto.service'
@@ -107,6 +108,36 @@ describe('conexión de la cuenta de Mercado Pago', () => {
       expect(res.status).toBe(302)
       expect(res.headers['location']).toBe('https://admin.menyu.test/configuracion/pagos?mp=conectado')
       expect(prisma.restaurante.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: REST } }))
+    })
+
+    it('loguea el scope que devuelve Mercado Pago y el restaurante, sin ningún token', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation()
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            access_token: 'APP_USR-acceso',
+            refresh_token: 'TG-refresco',
+            user_id: 1,
+            expires_in: 3600,
+            scope: 'read write offline_access',
+          }),
+      })
+
+      await callback(await stateEmitido())
+
+      expect(log).toHaveBeenCalledWith(`conexión de Mercado Pago: restaurante ${REST}, scope="read write offline_access"`)
+      const registrado = JSON.stringify(log.mock.calls)
+      expect(registrado).not.toContain('APP_USR-acceso')
+      expect(registrado).not.toContain('TG-refresco')
+    })
+
+    it('si Mercado Pago no devuelve scope, el log lo dice', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation()
+
+      await callback(await stateEmitido())
+
+      expect(log).toHaveBeenCalledWith(`conexión de Mercado Pago: restaurante ${REST}, scope="sin-scope"`)
     })
 
     it.each([
