@@ -243,10 +243,11 @@ describe('Mercado Pago a la caja contra Postgres (e2e, #358)', () => {
     })
   })
 
-  it('5. aprobado sobre un pago cancelado, con turno abierto: sigue cancelado y sin caja', async () => {
+  it('5. aprobado sobre un pago cancelado con la mesa ya cerrada, con turno abierto: sigue cancelado y sin caja', async () => {
     const { rest, sesion } = await restauranteConMesa()
     await fx.turnoAbierto(rest, owner, [await fx.caja(rest)])
     const p = await fx.pago({ sesionId: sesion, turnoCajaId: null, metodo: 'mercadopago', estado: ESTADO_PAGO_CANCELADO, monto: TOTAL })
+    await prisma.sesionMesa.update({ where: { id: sesion }, data: { estado: 'cerrada', cerradaEn: new Date() } })
     mpInforma(p, 'APROBADO')
 
     expect((await notificar(rest, p)).status).toBe(200)
@@ -258,6 +259,23 @@ describe('Mercado Pago a la caja contra Postgres (e2e, #358)', () => {
       motivoRevision: MOTIVO_REVISION_APROBADO_SOBRE_CANCELADO,
       fechaCobro: null,
     })
+  })
+
+  it('5b. aprobado sobre un pago cancelado sin marca, con la mesa abierta y turno abierto (B-17): se aprueba, va a la caja y cierra la sesión', async () => {
+    const { rest, sesion } = await restauranteConMesa()
+    const caja = await fx.caja(rest)
+    const { aperturas } = await fx.turnoAbierto(rest, owner, [caja])
+    const p = await fx.pago({ sesionId: sesion, turnoCajaId: null, metodo: 'mercadopago', estado: ESTADO_PAGO_CANCELADO, monto: TOTAL })
+    const orden = mpInforma(p, 'APROBADO')
+
+    const res = await notificar(rest, p)
+
+    expect([res.status, res.text]).toEqual([200, 'OK'])
+    const revivido = await pago(p)
+    expect(cajaYMarca(revivido)).toEqual(enLaCaja(aperturas[caja]))
+    expect(revivido).toMatchObject({ referenciaExterna: orden })
+    expect(revivido.fechaCobro).not.toBeNull()
+    expect(await estadoDeLaSesion(sesion)).toBe('cerrada') // cubre el total
   })
 
   it('6. el resumen trae los de las cajas del turno (aunque se cobraran fuera de su franja) y los sin caja de la franja', async () => {
