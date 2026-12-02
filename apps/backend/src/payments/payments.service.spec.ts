@@ -766,6 +766,21 @@ describe('PaymentsService', () => {
       expect(warnSpy).not.toHaveBeenCalled()
     })
 
+    it('dos pagos aprobados de 2.10 y 1500.10 cubren una sesión de 1502.20: la cierra', async () => {
+      pagoEnBase('pendiente')
+      mockDivision.calcularTotalSesion.mockResolvedValue(1502.2)
+      tx.pago.findMany.mockResolvedValue([{ monto: 2.1 }, { monto: 1500.1 }])
+      mockPrisma.sesionMesa.findUnique.mockResolvedValue({ mesa: { id: 'mesa-1', numero: '5' } })
+
+      await webhook('APROBADO')
+
+      expect(tx.sesionMesa.updateMany).toHaveBeenCalledWith({
+        where: { id: 'sesion-1', estado: 'activa' },
+        data: { estado: 'cerrada', cerradaEn: expect.any(Date) },
+      })
+      expect(mockGateway.emitSesionCobrada).toHaveBeenCalled()
+    })
+
     it('rechazado → aprobado se aplica (reintento legítimo del comensal)', async () => {
       pagoEnBase('rechazado')
       mockDivision.calcularTotalSesion.mockResolvedValue(1000)

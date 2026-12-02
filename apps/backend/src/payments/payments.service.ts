@@ -601,7 +601,7 @@ export class PaymentsService {
       const pagosAprobados = await tx.pago.findMany({
         where: { sesionId: pagoActual.sesionId, estado: 'aprobado' },
       })
-      const totalCubierto = pagosAprobados.reduce((acc, p) => acc + Number(p.monto), 0)
+      const totalCubierto = sumarMontos(pagosAprobados.map((p) => p.monto))
       const sesionCubierta = totalCubierto >= totalSesion
 
       if (!sesionCubierta) return false
