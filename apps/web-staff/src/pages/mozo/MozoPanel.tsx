@@ -20,6 +20,7 @@ import type { WaiterCallRico, PedidoRico } from '../../services/api'
 import * as socketService from '../../services/socket'
 import { aplicarPedidoEditado } from '@menyu/ui/pedidos'
 import { cerrarSesion } from '../../services/socket'
+import { yaEstabaResuelto } from '../../utils/yaResuelto'
 import type { Pedido } from '@menyu/types'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -52,15 +53,19 @@ function LlamadoCard({
   puedeAtender: boolean
 }) {
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   async function handleAtender() {
     if (loading) return
     setLoading(true)
+    setError(null)
     try {
       await api.waiterCalls.atender(llamado.id)
       onAtendido()
-    } catch {
-      onAtendido()
+    } catch (e) {
+      // Si otro mozo ya lo atendió la tarjeta sobra; si falló otra cosa, el llamado sigue pendiente y no se saca (B-116)
+      if (yaEstabaResuelto(e)) onAtendido()
+      else setError('No se pudo marcar el llamado como atendido. Probá de nuevo.')
     } finally {
       setLoading(false)
     }
@@ -85,6 +90,7 @@ function LlamadoCard({
         <p style={{ fontFamily: 'Inter,sans-serif', fontSize: 12, color: '#6B7280', margin: '2px 0 0' }}>
           {motivoLabel(llamado.motivo)} · {tiempoDesde(llamado.createdAt)}
         </p>
+        {error && <p role="alert" style={{ fontFamily: 'Inter,sans-serif', fontSize: 12, color: '#DC2626', margin: '6px 0 0' }}>{error}</p>}
       </div>
       {puedeAtender && (
       <button
@@ -123,15 +129,19 @@ function PedidoListoCard({
   onEntregado: () => void
 }) {
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   async function handleEntregar() {
     if (loading) return
     setLoading(true)
+    setError(null)
     try {
       await api.pedidos.cambiarEstado(pedido.id, 'entregado')
       onEntregado()
-    } catch {
-      onEntregado()
+    } catch (e) {
+      // Igual que con el llamado: solo se saca si ya no corresponde (B-116)
+      if (yaEstabaResuelto(e)) onEntregado()
+      else setError('No se pudo marcar el pedido como entregado. Probá de nuevo.')
     } finally {
       setLoading(false)
     }
@@ -163,6 +173,7 @@ function PedidoListoCard({
         <p style={{ fontFamily: 'Inter,sans-serif', fontSize: 11, color: '#9CA3AF', margin: '4px 0 0' }}>
           Listo hace {tiempoDesde(pedido.updatedAt)}
         </p>
+        {error && <p role="alert" style={{ fontFamily: 'Inter,sans-serif', fontSize: 12, color: '#DC2626', margin: '6px 0 0' }}>{error}</p>}
       </div>
       <button
         onClick={() => void handleEntregar()}
@@ -346,13 +357,23 @@ export function MozoPanel() {
 
   const [llamados,      setLlamados]      = useState<WaiterCallRico[]>([])
   const [pedidosListos, setPedidosListos] = useState<PedidoRico[]>([])
+  // Una carga fallida no es "no hay alertas": se dice, con un botón para reintentar (B-119)
+  const [fallaronLlamados, setFallaronLlamados] = useState(false)
+  const [fallaronListos, setFallaronListos] = useState(false)
+  // Los minutos ("ahora", "3 min") se calculan al dibujar: este contador los refresca sin esperar a otro evento (B-127)
+  const [, setLatido] = useState(0)
+  useEffect(() => {
+    const temporizador = setInterval(() => setLatido((n) => n + 1), 30_000)
+    return () => clearInterval(temporizador)
+  }, [])
 
   const cargarLlamados = useCallback(async () => {
     if (!restauranteId) return
     try {
       const data = await api.waiterCalls.getAll(restauranteId)
       setLlamados(data)
-    } catch { /* silencioso */ }
+      setFallaronLlamados(false)
+    } catch { setFallaronLlamados(true) }
   }, [restauranteId])
 
   const cargarPedidosListos = useCallback(async () => {
@@ -360,7 +381,8 @@ export function MozoPanel() {
     try {
       const data = await api.pedidos.getByRestaurante(restauranteId, { estado: 'listo' })
       setPedidosListos(data)
-    } catch { /* silencioso */ }
+      setFallaronListos(false)
+    } catch { setFallaronListos(true) }
   }, [restauranteId])
 
   useEffect(() => {
@@ -434,6 +456,7 @@ export function MozoPanel() {
   const nombreMozo  = perfil.nombre || perfil.email
   const initials    = getInitials(nombreMozo)
   const hasAlerts   = llamados.length > 0 || pedidosListos.length > 0
+  const fallaLaCarga = fallaronLlamados || fallaronListos
 
   return (
     <div style={{ minHeight: '100vh', background: '#F6F7F9', display: 'flex', flexDirection: 'column' }}>
@@ -565,7 +588,7 @@ export function MozoPanel() {
         <div style={{
           background:   'white',
           border:       '1px solid #E6E8EF',
-          borderLeft:   `4px solid ${hasAlerts ? '#E8563A' : '#1F9D57'}`,
+          borderLeft:   `4px solid ${hasAlerts || fallaLaCarga ? '#E8563A' : '#1F9D57'}`,
           borderRadius: 14,
           padding:      '16px 20px',
           display:      'flex',
@@ -577,25 +600,27 @@ export function MozoPanel() {
             width:          40,
             height:         40,
             borderRadius:   '50%',
-            background:     hasAlerts ? '#FDF0ED' : '#E4F6EC',
+            background:     hasAlerts || fallaLaCarga ? '#FDF0ED' : '#E4F6EC',
             display:        'flex',
             alignItems:     'center',
             justifyContent: 'center',
             flexShrink:     0,
           }}>
-            {hasAlerts
+            {hasAlerts || fallaLaCarga
               ? <Bell size={20} color="#E8563A" />
               : <CheckCircle size={20} color="#1F9D57" />
             }
           </div>
           <div style={{ flex: 1 }}>
             <p style={{ fontFamily: 'Montserrat, sans-serif', fontWeight: 700, fontSize: 14.5, color: '#2D3561', margin: 0 }}>
-              {hasAlerts ? 'Tenés alertas pendientes' : 'Sin alertas pendientes'}
+              {hasAlerts ? 'Tenés alertas pendientes' : fallaLaCarga ? 'No pudimos revisar las alertas' : 'Sin alertas pendientes'}
             </p>
             <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 12.5, color: '#6B7280', margin: '2px 0 0' }}>
               {hasAlerts
                 ? 'Hay mesas que requieren tu atención.'
-                : 'Ninguna mesa pidió mozo ni cuenta en este momento.'
+                : fallaLaCarga
+                  ? 'Reintentá para ver si alguna mesa pidió mozo o cuenta.'
+                  : 'Ninguna mesa pidió mozo ni cuenta en este momento.'
               }
             </p>
           </div>
@@ -610,6 +635,26 @@ export function MozoPanel() {
             </div>
           </div>
         </div>
+
+        {fallaLaCarga && (
+          <div role="alert" style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+            background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 12, padding: '12px 16px', marginBottom: 20,
+          }}>
+            <span style={{ fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#DC2626' }}>
+              No pudimos cargar los llamados y los pedidos listos. Lo que ves puede estar incompleto.
+            </span>
+            <button
+              onClick={() => { void cargarLlamados(); void cargarPedidosListos() }}
+              style={{
+                background: '#2D3561', color: 'white', border: 'none', borderRadius: 8, padding: '8px 14px',
+                fontFamily: 'Montserrat, sans-serif', fontWeight: 600, fontSize: 12, cursor: 'pointer',
+              }}
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
 
         {/* Sección de alertas activas */}
         {hasAlerts && (

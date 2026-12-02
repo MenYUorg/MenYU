@@ -10,7 +10,9 @@ import type { PedidoRico } from '../../services/api'
 import { puedeEditarPedidos, useNombreDelRol, useRestauranteId, useRolesActuales } from '../../store/contextoStore'
 import { PageHeader } from '../../components/PageHeader'
 import { useComandas } from '../../hooks/useComandas'
+import { useEsPantallaChica } from '../../hooks/useEsPantallaChica'
 import { vigilarConexion } from '../../utils/conexion'
+import { yaEstabaResuelto } from '../../utils/yaResuelto'
 import { comandasListas } from '../../utils/comandasDeCocina'
 import { aplicarPedidoEditado } from '@menyu/ui/pedidos'
 import type { ComandaDeCocina } from '../../utils/comandasDeCocina'
@@ -224,6 +226,15 @@ export function PedidosPage() {
   const [loadingIds,    setLoadingIds]    = useState<Set<string>>(new Set())
   const [error,         setError]         = useState<string | null>(null)
   const [editingPedido, setEditingPedido] = useState<PedidoRico | null>(null)
+  // En un celular las tres columnas no entran: una por vez, con pestañas (B-117)
+  const esCelular = useEsPantallaChica()
+  const [estadoElegido, setEstadoElegido] = useState<EstadoPedido>('pendiente')
+  // Los minutos de espera se calculan al dibujar: este contador los refresca sin esperar a otro evento (B-127)
+  const [, setLatido] = useState(0)
+  useEffect(() => {
+    const temporizador = setInterval(() => setLatido((n) => n + 1), 30_000)
+    return () => clearInterval(temporizador)
+  }, [])
   const socketRef = useRef<Socket | null>(null)
   // Los nombres de los avisos "X: listo". Sin lista (o ante un fallo, la última buena) no hay avisos.
   const { comandas, recargar: recargarComandas } = useComandas(restauranteId)
@@ -274,6 +285,7 @@ export function PedidosPage() {
 
   const handleAvanzar = useCallback(async (id: string, nuevoEstado: EstadoPedido) => {
     setLoadingIds((prev) => new Set(prev).add(id))
+    setError(null)
     const prev = pedidos.find((p) => p.id === id)
     setPedidos((all) => all.map((p) => p.id === id ? { ...p, estado: nuevoEstado } : p))
     try {
@@ -284,25 +296,33 @@ export function PedidosPage() {
       } else {
         setPedidos((all) => all.map((p) => p.id === id ? updated : p))
       }
-    } catch {
+    } catch (e) {
       if (prev) setPedidos((all) => all.map((p) => p.id === id ? prev : p))
+      // Si el pedido ya había cambiado, se vuelve a leer el tablero; si falló otra cosa, se dice (B-130)
+      if (yaEstabaResuelto(e)) void fetchAll()
+      else setError(`No se pudo pasar el pedido a «${ESTADO_LABEL[nuevoEstado] ?? nuevoEstado}». Probá de nuevo.`)
     } finally {
       setLoadingIds((prev) => { const n = new Set(prev); n.delete(id); return n })
     }
-  }, [pedidos])
+  }, [pedidos, fetchAll])
 
   const handleEntregar = useCallback(async (id: string) => {
     setLoadingIds((prev) => new Set(prev).add(id))
+    setError(null)
     const prevPedido = pedidos.find((p) => p.id === id)
     setPedidos((all) => all.filter((p) => p.id !== id))
     try {
       await api.pedidos.cambiarEstado(id, 'entregado')
-    } catch {
-      if (prevPedido) setPedidos((all) => [...all, prevPedido])
+    } catch (e) {
+      if (yaEstabaResuelto(e)) void fetchAll()
+      else {
+        if (prevPedido) setPedidos((all) => [...all, prevPedido])
+        setError('No se pudo marcar el pedido como entregado. Probá de nuevo.')
+      }
     } finally {
       setLoadingIds((prev) => { const n = new Set(prev); n.delete(id); return n })
     }
-  }, [pedidos])
+  }, [pedidos, fetchAll])
 
   const handleEditDone = useCallback((updated: PedidoRico) => {
     setEditingPedido(null)
@@ -327,16 +347,69 @@ export function PedidosPage() {
       />
 
       {error && (
-        <div style={{ background: C.redBg, color: C.red, padding: '10px 20px', fontSize: 13 }}>{error}</div>
+        <div role="alert" style={{ background: C.redBg, color: C.red, padding: '10px 20px', fontSize: 13 }}>{error}</div>
+      )}
+
+      {/* En el celular, una pestaña por estado con su contador: se ve una columna por vez, a lo ancho (B-117) */}
+      {esCelular && (
+        <div
+          role="tablist"
+          aria-label="Estado de los pedidos"
+          onKeyDown={(e) => {
+            // Flechas, inicio y fin: como en cualquier grupo de pestañas
+            const i = ESTADOS.indexOf(estadoElegido)
+            const siguiente = e.key === 'ArrowRight' ? (i + 1) % ESTADOS.length
+              : e.key === 'ArrowLeft' ? (i - 1 + ESTADOS.length) % ESTADOS.length
+              : e.key === 'Home' ? 0
+              : e.key === 'End' ? ESTADOS.length - 1
+              : -1
+            if (siguiente < 0) return
+            e.preventDefault()
+            setEstadoElegido(ESTADOS[siguiente])
+            document.getElementById(`pestania-${ESTADOS[siguiente]}`)?.focus()
+          }}
+          style={{ display: 'flex', gap: 6, padding: '12px 12px 0', flexShrink: 0 }}
+        >
+          {ESTADOS.map((estado) => {
+            const elegido = estado === estadoElegido
+            const colores = ESTADO_COLORS[estado]
+            return (
+              <button
+                key={estado}
+                id={`pestania-${estado}`}
+                role="tab"
+                aria-selected={elegido}
+                aria-controls="pedidos-del-estado"
+                tabIndex={elegido ? 0 : -1}
+                onClick={() => setEstadoElegido(estado)}
+                style={{
+                  flex: 1, minWidth: 0, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
+                  border: `1px solid ${elegido ? C.navy : C.border}`, borderRadius: 10, cursor: 'pointer',
+                  background: elegido ? C.navy : C.white, color: elegido ? 'white' : C.navy,
+                  fontFamily: 'Montserrat,sans-serif', fontWeight: 700, fontSize: 12, padding: '6px 4px',
+                }}
+              >
+                <span>{ESTADO_LABEL[estado]}</span>
+                <span style={{ background: colores.bg, color: colores.text, borderRadius: 20, padding: '1px 8px', fontSize: 11, fontWeight: 700 }}>
+                  {byEstado(estado).length}
+                </span>
+              </button>
+            )
+          })}
+        </div>
       )}
 
       {/* Kanban */}
-      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, padding: 16, overflow: 'hidden' }}>
-        {ESTADOS.map((estado) => {
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: `repeat(${esCelular ? 1 : 3}, 1fr)`, gap: 12, padding: 16, overflow: 'hidden' }}>
+        {(esCelular ? [estadoElegido] : ESTADOS).map((estado) => {
           const items   = byEstado(estado)
           const colores = ESTADO_COLORS[estado]
           return (
-            <div key={estado} style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: C.bgLight, borderRadius: 12, border: `1px solid ${C.border}` }}>
+            <div
+              key={estado}
+              {...(esCelular ? { role: 'tabpanel', id: 'pedidos-del-estado', 'aria-labelledby': `pestania-${estado}` } : {})}
+              style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: C.bgLight, borderRadius: 12, border: `1px solid ${C.border}` }}
+            >
               <div style={{ flexShrink: 0, padding: '12px 16px', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: C.white }}>
                 <span style={{ fontFamily: 'Montserrat,sans-serif', fontWeight: 700, fontSize: 14, color: C.navy }}>{ESTADO_LABEL[estado]}</span>
                 <span style={{ background: colores.bg, color: colores.text, borderRadius: 20, padding: '2px 8px', fontSize: 12, fontWeight: 700 }}>

@@ -23,6 +23,8 @@ interface MovimientosDelTurnoProps {
   turno: TurnoDeCaja
   /** El turno se cerró mientras se registraba: la pantalla vuelve a leer el turno actual y muestra `mensaje`. */
   onTurnoCambio: (mensaje: string) => void
+  /** Cuántas veces se actualizó la pantalla: cada una vuelve a leer la lista, sin desmontar la sección ni su formulario. */
+  lecturas?: number
 }
 
 /**
@@ -32,7 +34,7 @@ interface MovimientosDelTurnoProps {
  * también la vuelve a leer. Mientras se relee, la lista anterior sigue a la vista. Una lectura vieja que llega tarde no
  * pisa a la nueva.
  */
-export function MovimientosDelTurno({ turno, onTurnoCambio }: MovimientosDelTurnoProps) {
+export function MovimientosDelTurno({ turno, onTurnoCambio, lecturas = 0 }: MovimientosDelTurnoProps) {
   const id = useId()
   const [lista, setLista] = useState<Lista>({ estado: 'cargando' })
   const ultimaLectura = useRef(0)
@@ -53,6 +55,8 @@ export function MovimientosDelTurno({ turno, onTurnoCambio }: MovimientosDelTurn
   }, [turnoId])
 
   useEffect(() => { void leer() }, [leer])
+  // "Actualizar" de la pantalla ya no desmonta el turno: la lista se vuelve a leer con este contador (B-146)
+  useEffect(() => { if (lecturas > 0) void leer() }, [lecturas]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <section

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePerfil } from '@menyu/auth-client'
 import { ClipboardList, X, Edit, XCircle, History } from 'lucide-react'
@@ -23,6 +23,8 @@ export function HistorialPage() {
 
   const [sesiones, setSesiones]                     = useState<SesionHistorial[]>([])
   const [loading, setLoading]                       = useState(false)
+  // La carga falló: no es lo mismo que "no hay sesiones" (B-119)
+  const [fallo, setFallo]                           = useState(false)
   const [period, setPeriod]                         = useState<Period>('hoy')
   const [search, setSearch]                         = useState('')
   const [searchFocused, setSearchFocused]           = useState(false)
@@ -30,16 +32,24 @@ export function HistorialPage() {
 
   const { desde, hasta } = useMemo(() => getPeriodBounds(period), [period])
 
+  // Cada pedido lleva un número: la respuesta de un período que ya no es el último elegido se descarta (B-147)
+  const ultimoPedido = useRef(0)
+
   const load = useCallback(async () => {
     if (!restauranteId) return
+    const pedido = ++ultimoPedido.current
     setLoading(true)
+    setFallo(false)
     try {
       const data = await api.sesiones.historial(restauranteId, desde, hasta)
+      if (pedido !== ultimoPedido.current) return
       setSesiones(data)
     } catch {
+      if (pedido !== ultimoPedido.current) return
       setSesiones([])
+      setFallo(true)
     } finally {
-      setLoading(false)
+      if (pedido === ultimoPedido.current) setLoading(false)
     }
   }, [restauranteId, desde, hasta])
 
@@ -184,6 +194,21 @@ export function HistorialPage() {
             <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#9CA3AF', textAlign: 'center', paddingTop: 32 }}>
               Cargando sesiones…
             </p>
+          ) : fallo ? (
+            <div role="alert" style={{ fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#DC2626', textAlign: 'center', paddingTop: 32 }}>
+              No pudimos cargar el historial.
+              <div style={{ marginTop: 12 }}>
+                <button
+                  onClick={() => void load()}
+                  style={{
+                    background: '#2D3561', color: 'white', border: 'none', borderRadius: 8, padding: '8px 16px',
+                    fontFamily: 'Montserrat, sans-serif', fontWeight: 600, fontSize: 12, cursor: 'pointer',
+                  }}
+                >
+                  Reintentar
+                </button>
+              </div>
+            </div>
           ) : filtered.length === 0 ? (
             <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 13, color: '#9CA3AF', textAlign: 'center', paddingTop: 32 }}>
               No hay sesiones cerradas en este período.

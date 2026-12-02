@@ -348,6 +348,26 @@ describe('MesasPage (mozo)', () => {
       expect(screen.getByText('+ Queso')).toBeInTheDocument()
     })
 
+    // B-129: con la red lenta, la respuesta de la mesa que se tocó antes podía dibujarse bajo el título de la otra
+    it('si llega tarde la sesión de otra mesa, no se dibuja bajo la mesa elegida', async () => {
+      let tarde: (s: SesionActivaRico | null) => void = () => {}
+      await abrirConMesas([mesa('m2', '2', 'ocupada'), mesa('m5', '5', 'ocupada')])
+      await within(tile('2')).findByText('3 clientes')
+      sesionesApi.getActiva
+        .mockReturnValueOnce(new Promise((r) => { tarde = r }))
+        .mockResolvedValueOnce(sesion('ses-5', { pedidos: [] }))
+
+      fireEvent.click(tile('2'))
+      fireEvent.click(document.querySelector('.lucide-chevron-left')!.closest('button')!) // vuelve a la grilla sin esperar
+      fireEvent.click(tile('5'))
+      expect(await screen.findByText('Sin pedidos aún.')).toBeInTheDocument()
+      await act(async () => { tarde(sesion('ses-2')) })
+
+      expect(screen.getByText('Mesa 5')).toBeInTheDocument()
+      expect(screen.getByText('Sin pedidos aún.')).toBeInTheDocument()
+      expect(screen.queryByText('#ABCDEF')).not.toBeInTheDocument()
+    })
+
     it('mientras carga la sesión lo dice; sin pedidos o sin sesión también', async () => {
       let entregar: (s: SesionActivaRico | null) => void = () => {}
       await abrirConMesas()

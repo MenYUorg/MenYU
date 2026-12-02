@@ -380,19 +380,25 @@ export function MesasPage() {
     [llamados],
   )
 
+  // Cada toque lleva un número: la respuesta de una mesa que ya no es la última tocada se descarta (B-129)
+  const ultimaSeleccion = useRef(0)
+
   const handleSeleccionarMesa = async (mesa: Mesa) => {
+    const toque = ++ultimaSeleccion.current
     setMesaSeleccionada(mesa)
     setSesionDetalle(null)
     if (mesa.estado === 'ocupada') {
       setLoadingSesion(true)
       try {
         const sesion = await api.sesiones.getActiva(mesa.id)
-        setSesionDetalle(sesion)
+        if (toque === ultimaSeleccion.current) setSesionDetalle(sesion)
       } catch {
         // sin acceso o sin sesión
       } finally {
-        setLoadingSesion(false)
+        if (toque === ultimaSeleccion.current) setLoadingSesion(false)
       }
+    } else {
+      setLoadingSesion(false)
     }
   }
 

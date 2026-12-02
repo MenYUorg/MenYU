@@ -133,6 +133,8 @@ export function PagosMozo() {
 
   const [sesionesActivas, setSesionesActivas] = useState<SesionActivaItem[]>([])
   const [loadingActivas, setLoadingActivas]   = useState(false)
+  // La última carga falló: no es lo mismo que "no hay mesas" (B-119)
+  const [falloLaCarga, setFalloLaCarga]       = useState(false)
   const [modalSesion, setModalSesion]         = useState<SesionActivaItem | null>(null)
   const [toast, setToast]                     = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -148,7 +150,8 @@ export function PagosMozo() {
     try {
       const data = await api.sesiones.getActivas(restauranteId)
       setSesionesActivas(data)
-    } catch { /* silencioso */ }
+      setFalloLaCarga(false)
+    } catch { setFalloLaCarga(true) }
     finally { setLoadingActivas(false) }
   }, [restauranteId])
 
@@ -259,9 +262,34 @@ export function PagosMozo() {
           </div>
         )}
 
+        {falloLaCarga && sesionesActivas.length > 0 && (
+          <p role="alert" style={{ fontFamily: 'Inter,sans-serif', fontSize: 12, color: '#DC2626', margin: 0 }}>
+            No pudimos actualizar las mesas: lo que ves puede estar desactualizado.
+          </p>
+        )}
+
         {loadingActivas && sesionesActivas.length === 0 ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: 28 }}>
             <RefreshCw size={18} color={C.textMut} style={{ animation: 'spin 0.8s linear infinite' }} />
+          </div>
+        ) : sesionesActivas.length === 0 && falloLaCarga ? (
+          <div role="alert" style={{
+            background: C.white, borderRadius: 10, border: `1px solid ${C.border}`,
+            padding: '32px 20px', textAlign: 'center',
+            fontFamily: 'Inter,sans-serif', fontSize: 13, color: '#DC2626',
+          }}>
+            No pudimos cargar las mesas para cobrar.
+            <div style={{ marginTop: 12 }}>
+              <button
+                onClick={() => void fetchActivas()}
+                style={{
+                  background: C.navy, color: 'white', border: 'none', borderRadius: 8, padding: '8px 16px',
+                  fontFamily: 'Montserrat,sans-serif', fontWeight: 600, fontSize: 12, cursor: 'pointer',
+                }}
+              >
+                Reintentar
+              </button>
+            </div>
           </div>
         ) : sesionesActivas.length === 0 ? (
           <div style={{

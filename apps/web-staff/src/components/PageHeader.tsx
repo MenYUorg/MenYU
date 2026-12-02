@@ -1,5 +1,6 @@
 import { ChevronLeft, RefreshCw } from 'lucide-react'
 import { LogoMenYuOscuro } from '@menyu/ui'
+import { useEsPantallaChica } from '../hooks/useEsPantallaChica'
 
 interface PageHeaderProps {
   title: string
@@ -26,6 +27,8 @@ export function PageHeader({
   userInitials,
   extraActions,
 }: PageHeaderProps) {
+  // En un celular no entra todo: se deja la marca, volver, el título y "Actualizar" como ícono (B-117)
+  const chica = useEsPantallaChica()
   return (
     <header
       style={{
@@ -42,15 +45,17 @@ export function PageHeader({
       <LogoMenYuOscuro alto={20} />
 
       {/* Separador */}
-      <div
-        style={{
-          width: 1,
-          height: 28,
-          background: 'rgba(255,255,255,0.15)',
-          margin: '0 4px',
-          flexShrink: 0,
-        }}
-      />
+      {!chica && (
+        <div
+          style={{
+            width: 1,
+            height: 28,
+            background: 'rgba(255,255,255,0.15)',
+            margin: '0 4px',
+            flexShrink: 0,
+          }}
+        />
+      )}
 
       {/* Botón back */}
       {onBack && (
@@ -74,32 +79,36 @@ export function PageHeader({
       )}
 
       {/* Ícono de página */}
-      <div
-        style={{
-          width: 32, height: 32, borderRadius: 8,
-          background: 'rgba(255,255,255,0.10)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          color: '#ffffff',
-          flexShrink: 0,
-        }}
-      >
-        {icon}
-      </div>
-
-      {/* Bloque título */}
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <span
+      {!chica && (
+        <div
           style={{
-            fontFamily: 'Inter, sans-serif',
-            fontSize: 10,
-            color: 'rgba(255,255,255,0.5)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.08em',
-            lineHeight: 1,
+            width: 32, height: 32, borderRadius: 8,
+            background: 'rgba(255,255,255,0.10)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            color: '#ffffff',
+            flexShrink: 0,
           }}
         >
-          {breadcrumb}
-        </span>
+          {icon}
+        </div>
+      )}
+
+      {/* Bloque título */}
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
+        {!chica && (
+          <span
+            style={{
+              fontFamily: 'Inter, sans-serif',
+              fontSize: 10,
+              color: 'rgba(255,255,255,0.5)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.08em',
+              lineHeight: 1,
+            }}
+          >
+            {breadcrumb}
+          </span>
+        )}
         <span
           style={{
             fontFamily: 'Montserrat, sans-serif',
@@ -117,7 +126,7 @@ export function PageHeader({
       <div style={{ flex: 1 }} />
 
       {/* Indicador último update */}
-      {lastUpdated && (
+      {lastUpdated && !chica && (
         <div
           style={{
             display: 'flex', flexDirection: 'column', alignItems: 'flex-end',
@@ -185,14 +194,15 @@ export function PageHeader({
           }}
           onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.20)' }}
           onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.12)' }}
+          aria-label="Actualizar"
         >
           <RefreshCw size={14} />
-          Actualizar
+          {!chica && 'Actualizar'}
         </button>
       )}
 
       {/* Bloque usuario */}
-      {userName && (
+      {userName && !chica && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           <div style={{ textAlign: 'right' }}>
             <div

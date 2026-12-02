@@ -346,6 +346,155 @@ describe('PedidosPage (mozo)', () => {
     })
   })
 
+  // B-130: si el servidor fallaba, la tarjeta volvía a su columna sin decir nada
+  describe('si avanzar o entregar falla', () => {
+    it('la tarjeta vuelve y se avisa qué no se pudo hacer', async () => {
+      pedidosApi.cambiarEstado.mockRejectedValueOnce(new Error('caído'))
+      await abrirCon([PENDIENTE], [], [])
+
+      fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+      expect(await screen.findByText('No se pudo pasar el pedido a «En preparación». Probá de nuevo.')).toBeInTheDocument()
+      expect(within(tarjeta('1')).getByRole('button', { name: 'En preparación' })).toBeEnabled()
+    })
+
+    it('"Entregar" que falla avisa también', async () => {
+      pedidosApi.cambiarEstado.mockRejectedValueOnce(new Error('caído'))
+      await abrirCon([], [], [LISTO])
+
+      fireEvent.click(within(tarjeta('3')).getByRole('button', { name: /Entregar/ }))
+
+      expect(await screen.findByText('No se pudo marcar el pedido como entregado. Probá de nuevo.')).toBeInTheDocument()
+      expect(await screen.findByText('Mesa 3')).toBeInTheDocument()
+    })
+
+    it('si dos personas lo tocaron a la vez (409), tampoco: se vuelve a leer el tablero', async () => {
+      pedidosApi.cambiarEstado.mockRejectedValueOnce(Object.assign(new Error('El pedido cambió mientras tanto'), { status: 409 }))
+      await abrirCon([PENDIENTE], [], [])
+      pedidosApi.getByRestaurante.mockClear()
+
+      fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+      await vi.waitFor(() => expect(pedidosApi.getByRestaurante).toHaveBeenCalled())
+      expect(screen.queryByText(/No se pudo/)).not.toBeInTheDocument()
+    })
+
+    it('el aviso de error se anuncia (role="alert")', async () => {
+      pedidosApi.cambiarEstado.mockRejectedValueOnce(new Error('caído'))
+      await abrirCon([PENDIENTE], [], [])
+
+      fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo pasar el pedido')
+    })
+
+    it('si el pedido ya había cambiado (400), no es un error: se vuelve a leer el tablero', async () => {
+      pedidosApi.cambiarEstado.mockRejectedValueOnce(Object.assign(new Error('Transición inválida'), { status: 400 }))
+      await abrirCon([PENDIENTE], [], [])
+      pedidosApi.getByRestaurante.mockClear()
+
+      fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+      await vi.waitFor(() => expect(pedidosApi.getByRestaurante).toHaveBeenCalled())
+      expect(screen.queryByText(/No se pudo/)).not.toBeInTheDocument()
+    })
+  })
+
+  // B-127: los minutos y la urgencia se calculaban al dibujar y no avanzaban solos
+  it('los minutos de espera avanzan solos', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await abrirCon([pedido('pendiente-1', 'pendiente', { createdAt: new Date().toISOString() })], [], [])
+      expect(tarjeta('1')).toHaveTextContent('0min')
+
+      await act(async () => { vi.advanceTimersByTime(3 * 60 * 1000) })
+
+      expect(tarjeta('1')).toHaveTextContent('3min')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // B-117: con tres columnas fijas, en el celular cada una quedaba de unos 100 px y todo se cortaba
+  describe('en una pantalla de celular', () => {
+    const celular = () => vi.stubGlobal('matchMedia', (consulta: string) => ({
+      matches: consulta === '(max-width: 640px)',
+      media: consulta,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('muestra pestañas con el contador de cada estado y una sola columna, empezando por "Pendiente"', async () => {
+      celular()
+      await abrirCon()
+
+      const pestanias = within(screen.getByRole('tablist', { name: 'Estado de los pedidos' })).getAllByRole('tab')
+      expect(pestanias.map((p) => p.textContent)).toEqual(['Pendiente1', 'En preparación1', 'Listo1'])
+      expect(pestanias[0]).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByText('Mesa 1')).toBeInTheDocument()
+      expect(screen.queryByText('Mesa 2')).not.toBeInTheDocument()
+      expect(screen.queryByText('Mesa 3')).not.toBeInTheDocument()
+    })
+
+    it('tocar otra pestaña muestra esa columna', async () => {
+      celular()
+      await abrirCon()
+
+      fireEvent.click(screen.getByRole('tab', { name: /En preparación/ }))
+
+      expect(screen.getByRole('tab', { name: /En preparación/ })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByText('Mesa 2')).toBeInTheDocument()
+      expect(screen.queryByText('Mesa 1')).not.toBeInTheDocument()
+    })
+
+    it('las pestañas se manejan con el teclado y están enlazadas con su panel', async () => {
+      celular()
+      await abrirCon()
+      const lista = screen.getByRole('tablist', { name: 'Estado de los pedidos' })
+
+      // Solo la elegida entra en el orden del Tab; las demás se alcanzan con las flechas
+      expect(screen.getByRole('tab', { name: /Pendiente/ })).toHaveAttribute('tabindex', '0')
+      expect(screen.getByRole('tab', { name: /En preparación/ })).toHaveAttribute('tabindex', '-1')
+      const panel = screen.getByRole('tabpanel')
+      expect(screen.getByRole('tab', { name: /Pendiente/ })).toHaveAttribute('aria-controls', panel.id)
+      expect(panel).toHaveAttribute('aria-labelledby', screen.getByRole('tab', { name: /Pendiente/ }).id)
+
+      fireEvent.keyDown(lista, { key: 'ArrowRight' })
+      expect(screen.getByRole('tab', { name: /En preparación/ })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('tab', { name: /En preparación/ })).toHaveFocus()
+      expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', screen.getByRole('tab', { name: /En preparación/ }).id)
+
+      fireEvent.keyDown(lista, { key: 'End' })
+      expect(screen.getByRole('tab', { name: /Listo/ })).toHaveAttribute('aria-selected', 'true')
+      fireEvent.keyDown(lista, { key: 'ArrowRight' }) // de la última vuelve a la primera
+      expect(screen.getByRole('tab', { name: /Pendiente/ })).toHaveAttribute('aria-selected', 'true')
+      fireEvent.keyDown(lista, { key: 'ArrowLeft' })
+      expect(screen.getByRole('tab', { name: /Listo/ })).toHaveAttribute('aria-selected', 'true')
+      fireEvent.keyDown(lista, { key: 'Home' })
+      expect(screen.getByRole('tab', { name: /Pendiente/ })).toHaveAttribute('aria-selected', 'true')
+    })
+
+    it('un pedido nuevo sube el contador de su pestaña aunque no se esté mirando', async () => {
+      celular()
+      await abrirCon([PENDIENTE], [], [])
+      expect(screen.getByRole('tab', { name: /Listo/ })).toHaveTextContent('Listo0')
+
+      recibir('order:new', LISTO)
+
+      expect(screen.getByRole('tab', { name: /Listo/ })).toHaveTextContent('Listo1')
+    })
+  })
+
+  it('en una pantalla grande no hay pestañas: las tres columnas a la vez', async () => {
+    await abrirCon()
+
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    expect(screen.getByText('Mesa 1')).toBeInTheDocument()
+    expect(screen.getByText('Mesa 2')).toBeInTheDocument()
+    expect(screen.getByText('Mesa 3')).toBeInTheDocument()
+  })
+
   describe('editar', () => {
     it('arranca con las cantidades actuales y respeta 0 y la cantidad actual', async () => {
       await abrirCon()

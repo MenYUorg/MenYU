@@ -163,6 +163,8 @@ export interface MenuCategoria {
 export interface MenuResponse {
   categorias: MenuCategoria[]
   recomendados: MenuItem[]
+  /** Los platos con descuento, también los que no tienen categoría (la carta del comensal los muestra en "Descuentos"). */
+  descuentos?: MenuItem[]
   restaurante: { id: string; nombre: string; nombreSeccionRecomendados: string }
 }
 
