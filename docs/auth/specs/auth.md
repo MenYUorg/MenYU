@@ -295,7 +295,7 @@ Entregas (ver Decisiones de la planificación de la Fase 4):
 | `PATCH /mozos/:id` (solo nombre y teléfono) | OWNER |
 | ~~`DELETE /mozos/:id` (solo un mozo sin cuenta: 409 si tiene `usuarioId`)~~ | ~~OWNER~~. La Fase 5 la borró (decisión 6): un perfil de mozo no se borra desde la app |
 | `GET /sessions/activas`, `pagadas` e `historial`, `POST /sessions/open-staff`, `mesa/:mesaId/cerrar` y `mesa/:mesaId/activa`, `PATCH /sessions/:id/cobro` | OWNER, GERENTE, JEFE_SALON, MOZO. En `GET /sessions/activas`, el mismo filtro por mozo que en `GET /mesas` (#357, solo de vista): un MOZO ve las sesiones de las mesas que tiene asignadas en el turno abierto más las sin asignar; OWNER, GERENTE y JEFE_SALON ven todas |
-| `GET /payments/sesiones`, `POST /payments/confirmar-efectivo` | OWNER, GERENTE, JEFE_SALON, MOZO |
+| `POST /payments/confirmar-efectivo` | OWNER, GERENTE, JEFE_SALON, MOZO |
 | `GET /payments/requieren-revision?restauranteId=` (solo lectura) | OWNER, GERENTE. Los pagos de Mercado Pago que el webhook marcó para revisión, hasta 200 y más nuevos primero |
 | `GET /payments/mercadopago/oauth/conectar` | OWNER, GERENTE. El `state` lleva el `usuarioId` |
 | `GET /cajas?restauranteId=` (activas e inactivas) | OWNER, GERENTE, JEFE_SALON (`CAJA`) |

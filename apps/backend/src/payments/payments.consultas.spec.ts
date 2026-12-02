@@ -8,10 +8,10 @@ import { MercadoPagoOAuthService } from './mercado-pago-oauth.service'
 import { MAX_PAGOS_PARA_REVISION, PaymentsService } from './payments.service'
 import { MercadoPagoProvider } from './providers/mercado-pago.provider'
 
-// Sesiones para caja, el aviso de "pedir la cuenta", las back_urls de Mercado Pago según el Origin y los
+// El aviso de "pedir la cuenta", las back_urls de Mercado Pago según el Origin y los
 // webhooks que no cambian nada y los pagos para revisión. El resto de PaymentsService está en payments.service.spec.
 const prisma = {
-  sesionMesa: { findMany: jest.fn(), findUnique: jest.fn() },
+  sesionMesa: { findUnique: jest.fn() },
   llamadoMozo: { deleteMany: jest.fn(), create: jest.fn() },
   pago: { findUnique: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
   $transaction: jest.fn(),
@@ -51,53 +51,6 @@ describe('PaymentsService: caja, cuenta, back_urls y webhooks sin cambios', () =
 
   afterEach(() => {
     process.env = entorno
-  })
-
-  describe('getSesiones (caja)', () => {
-    const sesion = (estado: string, pagos: object[]) => ({
-      id: `ses-${estado}-${pagos.length}`,
-      estado,
-      cerradaEn: estado === 'cerrada' ? new Date('2026-10-18T22:00:00Z') : null,
-      mesa: { numero: '4' },
-      pedidos: [{ id: 'ped-1', estado: 'entregado', items: [{ precioUnitario: '1000.00', cantidad: 2 }, { precioUnitario: '250.00', cantidad: 1 }] }],
-      pagos,
-    })
-
-    it('las últimas 100 sesiones del restaurante, con totales por pedido y los pagos', async () => {
-      // Arrange
-      prisma.sesionMesa.findMany.mockResolvedValue([sesion('cerrada', [{ id: 'p1', metodo: 'efectivo', estado: 'aprobado', monto: '2250.00' }])])
-
-      // Act
-      const [resumen] = await service.getSesiones('rest-1')
-
-      // Assert
-      expect(prisma.sesionMesa.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { mesa: { restauranteId: 'rest-1' } }, orderBy: { iniciadaEn: 'desc' }, take: 100 }),
-      )
-      expect(resumen).toEqual({
-        sesionId: 'ses-cerrada-1',
-        mesaNumero: '4',
-        estado: 'cerrada',
-        total: 2250,
-        pedidos: [{ id: 'ped-1', total: 2250, estado: 'entregado' }],
-        pagos: [{ id: 'p1', metodo: 'efectivo', estado: 'aprobado', monto: 2250 }],
-        cerradaEn: '2026-10-18T22:00:00.000Z',
-      })
-    })
-
-    it.each([
-      ['con un MP pendiente está "mp_pendiente"', [{ id: 'p', metodo: 'mercadopago', estado: 'pendiente', monto: 1 }], 'mp_pendiente'],
-      ['con un efectivo sin aprobar está "efectivo_solicitado"', [{ id: 'p', metodo: 'efectivo', estado: 'pendiente', monto: 1 }], 'efectivo_solicitado'],
-      ['sin pagos pendientes está "activa"', [{ id: 'p', metodo: 'efectivo', estado: 'aprobado', monto: 1 }], 'activa'],
-      ['un MP rechazado no la deja pendiente', [{ id: 'p', metodo: 'mercadopago', estado: 'rechazado', monto: 1 }], 'activa'],
-    ])('una sesión abierta %s', async (_, pagos, estado) => {
-      prisma.sesionMesa.findMany.mockResolvedValue([sesion('activa', pagos)])
-
-      const [resumen] = await service.getSesiones('rest-1')
-
-      expect(resumen.estado).toBe(estado)
-      expect(resumen.cerradaEn).toBeUndefined()
-    })
   })
 
   describe('crearPreferenciaMercadoPago: back_urls según el Origin', () => {

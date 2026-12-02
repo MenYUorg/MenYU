@@ -45,16 +45,6 @@ const MP_STATUS_MAP: Record<PaymentStatus, string> = {
   EN_PROCESO: 'pendiente',
 }
 
-export interface SesionResumen {
-  sesionId: string
-  mesaNumero: string
-  estado: 'activa' | 'efectivo_solicitado' | 'mp_pendiente' | 'cerrada'
-  total: number
-  pedidos: { id: string; total: number; estado: string }[]
-  pagos: { id: string; metodo: string; estado: string; monto: number }[]
-  cerradaEn?: string
-}
-
 /** Un pago marcado para revisión, como lo devuelve `GET /payments/requieren-revision`. */
 export interface PagoParaRevision {
   pagoId: string
@@ -86,71 +76,6 @@ export class PaymentsService {
     private readonly divisionService: DivisionService,
     private readonly acceso: AccesoService,
   ) {}
-
-  /** El rol en el restaurante lo exige la ruta (`@RequiereRolEn`). */
-  async getSesiones(restauranteId: string): Promise<SesionResumen[]> {
-    const sesiones = await this.prisma.sesionMesa.findMany({
-      where: { mesa: { restauranteId } },
-      include: {
-        mesa: { select: { numero: true } },
-        pedidos: {
-          include: {
-            items: true,
-          },
-        },
-        pagos: true,
-      },
-      orderBy: { iniciadaEn: 'desc' },
-      take: 100,
-    })
-
-    return sesiones.map((sesion) => {
-      const total = sesion.pedidos.reduce(
-        (acc, pedido) =>
-          acc +
-          pedido.items.reduce(
-            (s, item) => s + Number(item.precioUnitario) * item.cantidad,
-            0,
-          ),
-        0,
-      )
-
-      let estado: SesionResumen['estado']
-      if (sesion.estado === 'cerrada') {
-        estado = 'cerrada'
-      } else if (
-        sesion.pagos.some((p) => p.estado === 'pendiente' && p.metodo === 'mercadopago')
-      ) {
-        estado = 'mp_pendiente'
-      } else if (sesion.pagos.some((p) => p.metodo === 'efectivo' && p.estado !== 'aprobado')) {
-        estado = 'efectivo_solicitado'
-      } else {
-        estado = 'activa'
-      }
-
-      return {
-        sesionId: sesion.id,
-        mesaNumero: sesion.mesa.numero,
-        estado,
-        total,
-        pedidos: sesion.pedidos.map((p) => ({
-          id: p.id,
-          total: p.items.reduce(
-            (s, i) => s + Number(i.precioUnitario) * i.cantidad,
-            0,
-          ),
-          estado: p.estado,
-        })),
-        pagos: sesion.pagos.map((p) => ({
-          id: p.id,
-          metodo: p.metodo,
-          estado: p.estado,
-          monto: Number(p.monto),
-        })),
-        cerradaEn: sesion.cerradaEn?.toISOString(),
-      }
-    })
-  }
 
   /**
    * Los pagos que el webhook marcó para revisión (`requiereRevision`), del restaurante y más nuevos primero. El rol lo
