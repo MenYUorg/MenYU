@@ -6,6 +6,8 @@
  *   tocan, cubra o no el total. La sesión se cierra cuando se cobra completa o cuando alguien la cierra a mano, aunque no
  *   esté cubierta.
  * - sin turno abierto: el pago queda aprobado, sin caja y fuera del resumen de cualquier turno.
+ * - cobrado de más: el pago queda aprobado, la mesa se cierra y la diferencia con el total hay que devolverla. Si además
+ *   no había turno abierto, queda este motivo (es el que pide devolver plata).
  * Mercado Pago no entra al arqueo de ninguna caja: el resumen del turno lo muestra aparte, como informativo.
  * Del reembolso solo se dice lo que da la documentación de Mercado Pago (se hace en Mercado Pago, sobre el pago): no se
  * describen pasos de su panel.
@@ -31,6 +33,11 @@ export const TEXTOS_DE_REVISION: Record<string, TextoDeRevision> = {
     titulo: 'Cobrado sin turno de caja abierto',
     que: 'Mercado Pago aprobó este pago y no había ningún turno de caja abierto. El pago quedó aprobado, sin caja, y no figura en el resumen de ningún turno.',
     hacer: 'No hay nada que devolver: la plata ya está en tu cuenta de Mercado Pago. Tenelo presente al conciliar la cuenta con las cajas.',
+  },
+  'aprobado-de-mas': {
+    titulo: 'Cobrado de más',
+    que: 'El comensal pagó con un monto que después bajó (por ejemplo, el mozo anuló un plato). Mercado Pago aprobó el pago por el monto anterior: el pago quedó aprobado y la mesa se cerró.',
+    hacer: 'Devolvé la diferencia desde Mercado Pago con un reembolso parcial, buscando el pago por su número.',
   },
 }
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { MercadoPagoConfig, Preference, Payment, MerchantOrder } from 'mercadopago'
+import { aCentavos, sumarMontos } from '../../common/montos'
 import {
   PaymentProvider,
   CreatePaymentDto,
@@ -92,12 +93,12 @@ export class MercadoPagoProvider implements PaymentProvider {
       return { externalId: id ?? 'desconocido', status: 'PENDIENTE', externalReference: '' }
     }
 
-    const totalPaid = (merchantOrder.payments ?? [])
-      .filter((p: any) => p.status === 'approved')
-      .reduce((acc: number, p: any) => acc + p.transaction_amount, 0)
+    const totalPaid = sumarMontos(
+      (merchantOrder.payments ?? []).filter((p: any) => p.status === 'approved').map((p: any) => p.transaction_amount),
+    )
 
     const status: PaymentStatus =
-      totalPaid >= merchantOrder.total_amount
+      aCentavos(totalPaid) >= aCentavos(merchantOrder.total_amount)
         ? 'APROBADO'
         : (merchantOrder.payments ?? []).some((p: any) => p.status === 'in_process')
           ? 'EN_PROCESO'
