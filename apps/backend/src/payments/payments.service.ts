@@ -475,15 +475,26 @@ export class PaymentsService {
         return { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_DE_MAS }
       }
 
+      // Primera excepción a "el webhook no toca estados finales" (B-17): un MP aprobado sobre un pago cancelado cuya mesa
+      // sigue abierta. Pasa cuando el comensal abre dos preferencias (la segunda cancela la primera) y paga la primera: la
+      // plata entró y nadie la cobró, así que el pago se revive y sigue el camino normal de aprobación. Un pago ya marcado
+      // por una notificación anterior no se revive: alguien pudo haber devuelto la plata. La sesión se lee solo si hace falta.
+      const revivir =
+        actual?.estado === ESTADO_PAGO_CANCELADO &&
+        estadoInterno === ESTADO_PAGO_APROBADO &&
+        !actual.requiereRevision &&
+        (await tx.sesionMesa.findUnique({ where: { id: pagoActual.sesionId }, select: { estado: true } }))?.estado === 'activa'
+
       if (
         actual &&
+        !revivir &&
         (actual.estado === ESTADO_PAGO_APROBADO || actual.estado === ESTADO_PAGO_CANCELADO)
       ) {
         if (actual.estado === ESTADO_PAGO_CANCELADO && estadoInterno === ESTADO_PAGO_APROBADO) {
-          // La única excepción a "el webhook no toca estados finales": la plata entró por un pago que ya estaba cancelado.
-          // El pago sigue cancelado (la mesa ya se cobró por otro lado), pero queda marcado para devolverla a mano, y con la
-          // orden de MP para encontrarla si todavía no tenía referencia. No cambia el estado ni nada más. Una notificación
-          // repetida sobre un pago ya marcado y con referencia no tiene nada nuevo que escribir.
+          // Segunda excepción: la plata entró por un pago que ya estaba cancelado y la mesa ya no está abierta (o el pago ya
+          // tenía una marca). El pago sigue cancelado (la mesa ya se cobró por otro lado), pero queda marcado para devolverla
+          // a mano, y con la orden de MP para encontrarla si todavía no tenía referencia. No cambia el estado ni nada más.
+          // Una notificación repetida sobre un pago ya marcado y con referencia no tiene nada nuevo que escribir.
           if (!actual.requiereRevision || !actual.referenciaExterna) {
             await tx.pago.update({
               where: { id: pagoId },
