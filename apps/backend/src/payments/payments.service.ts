@@ -17,7 +17,7 @@ import { isAllowedOrigin } from '../common/is-allowed-origin'
 import { runSerializableTransaction } from '../common/run-serializable-transaction'
 import { SELECT_DISPONIBILIDAD, restauranteDisponible } from '../common/restaurante-disponible'
 import { atribucionDelCobro } from '../common/atribucion-del-cobro'
-import { restarMontos, sumarMontos } from '../common/montos'
+import { aCentavos, restarMontos, sumarMontos } from '../common/montos'
 import { cerrarSesionDeMesa } from '../common/cerrar-sesion-de-mesa'
 import { cajaDeMercadoPago, cajaDelCobro } from '../caja/caja-del-cobro'
 import { MENSAJE_MP_NO_DISPONIBLE, traducirOperacionSimultanea } from '../caja/conflictos'
@@ -31,6 +31,7 @@ import {
   ESTADO_PAGO_CANCELADO,
 } from '../common/estado-pago.constant'
 import {
+  MOTIVO_REVISION_APROBADO_DE_MAS,
   MOTIVO_REVISION_APROBADO_SIN_TURNO,
   MOTIVO_REVISION_APROBADO_SOBRE_CANCELADO,
   MOTIVO_REVISION_APROBADO_SOBRE_SESION_CERRADA,
@@ -42,16 +43,6 @@ const MP_STATUS_MAP: Record<PaymentStatus, string> = {
   PENDIENTE: 'pendiente',
   RECHAZADO: 'rechazado',
   EN_PROCESO: 'pendiente',
-}
-
-export interface SesionResumen {
-  sesionId: string
-  mesaNumero: string
-  estado: 'activa' | 'efectivo_solicitado' | 'mp_pendiente' | 'cerrada'
-  total: number
-  pedidos: { id: string; total: number; estado: string }[]
-  pagos: { id: string; metodo: string; estado: string; monto: number }[]
-  cerradaEn?: string
 }
 
 /** Un pago marcado para revisión, como lo devuelve `GET /payments/requieren-revision`. */
@@ -85,71 +76,6 @@ export class PaymentsService {
     private readonly divisionService: DivisionService,
     private readonly acceso: AccesoService,
   ) {}
-
-  /** El rol en el restaurante lo exige la ruta (`@RequiereRolEn`). */
-  async getSesiones(restauranteId: string): Promise<SesionResumen[]> {
-    const sesiones = await this.prisma.sesionMesa.findMany({
-      where: { mesa: { restauranteId } },
-      include: {
-        mesa: { select: { numero: true } },
-        pedidos: {
-          include: {
-            items: true,
-          },
-        },
-        pagos: true,
-      },
-      orderBy: { iniciadaEn: 'desc' },
-      take: 100,
-    })
-
-    return sesiones.map((sesion) => {
-      const total = sesion.pedidos.reduce(
-        (acc, pedido) =>
-          acc +
-          pedido.items.reduce(
-            (s, item) => s + Number(item.precioUnitario) * item.cantidad,
-            0,
-          ),
-        0,
-      )
-
-      let estado: SesionResumen['estado']
-      if (sesion.estado === 'cerrada') {
-        estado = 'cerrada'
-      } else if (
-        sesion.pagos.some((p) => p.estado === 'pendiente' && p.metodo === 'mercadopago')
-      ) {
-        estado = 'mp_pendiente'
-      } else if (sesion.pagos.some((p) => p.metodo === 'efectivo' && p.estado !== 'aprobado')) {
-        estado = 'efectivo_solicitado'
-      } else {
-        estado = 'activa'
-      }
-
-      return {
-        sesionId: sesion.id,
-        mesaNumero: sesion.mesa.numero,
-        estado,
-        total,
-        pedidos: sesion.pedidos.map((p) => ({
-          id: p.id,
-          total: p.items.reduce(
-            (s, i) => s + Number(i.precioUnitario) * i.cantidad,
-            0,
-          ),
-          estado: p.estado,
-        })),
-        pagos: sesion.pagos.map((p) => ({
-          id: p.id,
-          metodo: p.metodo,
-          estado: p.estado,
-          monto: Number(p.monto),
-        })),
-        cerradaEn: sesion.cerradaEn?.toISOString(),
-      }
-    })
-  }
 
   /**
    * Los pagos que el webhook marcó para revisión (`requiereRevision`), del restaurante y más nuevos primero. El rol lo
@@ -370,6 +296,10 @@ export class PaymentsService {
     const { pago, monto } = await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        // Una mesa ya cerrada no se cobra. Va adentro de la transacción: un cierre en paralelo choca (P2034) y el
+        // reintento ya la ve cerrada.
+        const sesion = await tx.sesionMesa.findUnique({ where: { id: sesionId }, select: { estado: true } })
+        if (sesion?.estado !== 'activa') throw new BadRequestException('La sesión ya fue cerrada')
         const { saldo: monto } = await this.saldoPendienteSesion(sesionId, tx)
         // Sin turno abierto no se cobra (#358): ni se cancelan los pendientes ni se crea el pago. La caja no se guarda
         // acá: el pago va a la caja que esté abierta cuando MP lo apruebe (el webhook).
@@ -529,21 +459,42 @@ export class PaymentsService {
       // notificación (sin turno y después sesión cerrada). Vive dentro del callback: el reintento por P2034 arranca de
       // nuevo desde la foto de `actual`.
       let yaMarcado = actual?.requiereRevision ?? false
+      // El motivo que escribió esta notificación (no uno de antes): es el único que 'aprobado-de-mas' puede reemplazar.
+      let motivoDeEstaNotificacion: MotivoRevision | null = null
       const marcar = (motivo: MotivoRevision) => {
         if (yaMarcado) return { requiereRevision: true }
         yaMarcado = true
+        motivoDeEstaNotificacion = motivo
         return { requiereRevision: true, motivoRevision: motivo }
       }
+      // Cobrado de más: pisa a 'aprobado-sin-turno' de esta misma notificación (es el que pide devolver plata); con
+      // cualquier otro motivo previo se comporta como `marcar`.
+      const marcarAprobadoDeMas = () => {
+        if (motivoDeEstaNotificacion !== MOTIVO_REVISION_APROBADO_SIN_TURNO) return marcar(MOTIVO_REVISION_APROBADO_DE_MAS)
+        motivoDeEstaNotificacion = MOTIVO_REVISION_APROBADO_DE_MAS
+        return { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_DE_MAS }
+      }
+
+      // Primera excepción a "el webhook no toca estados finales" (B-17): un MP aprobado sobre un pago cancelado cuya mesa
+      // sigue abierta. Pasa cuando el comensal abre dos preferencias (la segunda cancela la primera) y paga la primera: la
+      // plata entró y nadie la cobró, así que el pago se revive y sigue el camino normal de aprobación. Un pago ya marcado
+      // por una notificación anterior no se revive: alguien pudo haber devuelto la plata. La sesión se lee solo si hace falta.
+      const revivir =
+        actual?.estado === ESTADO_PAGO_CANCELADO &&
+        estadoInterno === ESTADO_PAGO_APROBADO &&
+        !actual.requiereRevision &&
+        (await tx.sesionMesa.findUnique({ where: { id: pagoActual.sesionId }, select: { estado: true } }))?.estado === 'activa'
 
       if (
         actual &&
+        !revivir &&
         (actual.estado === ESTADO_PAGO_APROBADO || actual.estado === ESTADO_PAGO_CANCELADO)
       ) {
         if (actual.estado === ESTADO_PAGO_CANCELADO && estadoInterno === ESTADO_PAGO_APROBADO) {
-          // La única excepción a "el webhook no toca estados finales": la plata entró por un pago que ya estaba cancelado.
-          // El pago sigue cancelado (la mesa ya se cobró por otro lado), pero queda marcado para devolverla a mano, y con la
-          // orden de MP para encontrarla si todavía no tenía referencia. No cambia el estado ni nada más. Una notificación
-          // repetida sobre un pago ya marcado y con referencia no tiene nada nuevo que escribir.
+          // Segunda excepción: la plata entró por un pago que ya estaba cancelado y la mesa ya no está abierta (o el pago ya
+          // tenía una marca). El pago sigue cancelado (la mesa ya se cobró por otro lado), pero queda marcado para devolverla
+          // a mano, y con la orden de MP para encontrarla si todavía no tenía referencia. No cambia el estado ni nada más.
+          // Una notificación repetida sobre un pago ya marcado y con referencia no tiene nada nuevo que escribir.
           if (!actual.requiereRevision || !actual.referenciaExterna) {
             await tx.pago.update({
               where: { id: pagoId },
@@ -597,14 +548,23 @@ export class PaymentsService {
       const pagosAprobados = await tx.pago.findMany({
         where: { sesionId: pagoActual.sesionId, estado: 'aprobado' },
       })
-      const totalCubierto = pagosAprobados.reduce((acc, p) => acc + Number(p.monto), 0)
+      const totalCubierto = sumarMontos(pagosAprobados.map((p) => p.monto))
       const sesionCubierta = totalCubierto >= totalSesion
 
       if (!sesionCubierta) return false
 
       // La mesa quedó cobrada: el helper cancela lo que siga pendiente (p. ej. un efectivo que un comensal pidió). El
       // pago de este webhook ya está aprobado, no entra.
-      if (await cerrarSesionDeMesa(tx, pagoActual.sesionId, pagoActual.sesion.mesaId, new Date())) return true
+      if (await cerrarSesionDeMesa(tx, pagoActual.sesionId, pagoActual.sesion.mesaId, new Date())) {
+        // Lo cobrado supera el total (el monto del pago quedó viejo): la mesa se cerró igual y la diferencia se devuelve.
+        if (aCentavos(totalCubierto) > aCentavos(totalSesion)) {
+          await tx.pago.update({ where: { id: pagoId }, data: marcarAprobadoDeMas() })
+          this.logger.warn(
+            `procesarWebhookMercadoPago: MP aprobado por más que el total de la sesión (cobrado ${totalCubierto}, total ${totalSesion}); devolver la diferencia (${detalle})`,
+          )
+        }
+        return true
+      }
 
       // La sesión se cerró entre la lectura de arriba y el helper: el mismo caso.
       return marcarSesionCerrada()

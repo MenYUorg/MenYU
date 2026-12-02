@@ -105,6 +105,25 @@ describe('MercadoPagoProvider', () => {
       expect(resultado).toEqual({ externalId: '777', status: estado, externalReference: 'sesion-1:pago-1' })
     })
 
+    it('suma los pagos aprobados en centavos: 2.10 + 1500.10 cubren un total de 1502.2', async () => {
+      // Arrange: en flotante 2.1 + 1500.1 da 1502.1999999999998, menos que el total
+      sdk.merchantOrderGet.mockResolvedValue(
+        orden(
+          [
+            { status: 'approved', transaction_amount: 2.1 },
+            { status: 'approved', transaction_amount: 1500.1 },
+          ],
+          { total_amount: 1502.2 },
+        ),
+      )
+
+      // Act
+      const resultado = await provider.processWebhook({ topic: 'merchant_order', id: '777' }, 'token')
+
+      // Assert
+      expect(resultado.status).toBe('APROBADO')
+    })
+
     it('notificación de payment: busca la orden del pago y suma sus pagos', async () => {
       // Arrange
       sdk.paymentGet.mockResolvedValue({ id: '555', order: { id: '777' } })

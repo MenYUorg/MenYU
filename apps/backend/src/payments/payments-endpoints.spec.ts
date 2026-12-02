@@ -9,7 +9,6 @@ describe('endpoints de pagos', () => {
   let api: AppDeEndpoints
   const payments = {
     solicitarEfectivo: jest.fn(),
-    getSesiones: jest.fn(),
     confirmarEfectivo: jest.fn(),
     crearPreferenciaMercadoPago: jest.fn(),
     procesarWebhookMercadoPago: jest.fn(),
@@ -103,31 +102,6 @@ describe('endpoints de pagos', () => {
 
   describe('el salón (OWNER, GERENTE, JEFE_SALON y MOZO)', () => {
     const PAGO_ID = '6f1c2a40-5555-4a1b-9c3d-000000000001'
-
-    it('GET /payments/sesiones: el MOZO lista las sesiones del restaurante', async () => {
-      // Arrange
-      payments.getSesiones.mockResolvedValue([])
-
-      // Act
-      const res = await api.pedir('get', '/payments/sesiones', { cuenta: CUENTAS.MOZO, query: { restauranteId: MUNDO.REST_1 } })
-
-      // Assert
-      expect(res.status).toBe(200)
-      expect(payments.getSesiones).toHaveBeenCalledWith(MUNDO.REST_1)
-    })
-
-    it.each([
-      ['la COCINA', CUENTAS.COCINA, MUNDO.REST_1],
-      ['ROOT', CUENTAS.ROOT, MUNDO.REST_1],
-      ['el MOZO de otro restaurante (antes no se chequeaba la pertenencia)', CUENTAS.MOZO, MUNDO.REST_2],
-    ])('GET /payments/sesiones: %s recibe 403', async (_caso, cuenta, restauranteId) => {
-      // Act
-      const res = await api.pedir('get', '/payments/sesiones', { cuenta, query: { restauranteId } })
-
-      // Assert
-      expect(res.status).toBe(403)
-      expect(payments.getSesiones).not.toHaveBeenCalled()
-    })
 
     it('POST /payments/confirmar-efectivo pasa el body validado y la cuenta (200)', async () => {
       // Arrange
