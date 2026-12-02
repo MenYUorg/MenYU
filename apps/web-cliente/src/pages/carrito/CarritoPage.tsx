@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCarritoStore } from '../../store/carritoStore'
 import { useSessionStore } from '../../store/sessionStore'
-import { usePublicMenuStore } from '../../store/publicMenuStore'
+import { menuEsDe, usePublicMenuStore } from '../../store/publicMenuStore'
 import { api } from '../../services/api'
+import { esErrorDeRed } from '../../services/errorDeRed'
 import { C as TEMA } from '../../theme'
 import { enfocarElTitulo } from '../../utils/enfocarTitulo'
 import { formatearPrecio } from '../../utils/precio'
@@ -40,7 +41,9 @@ export function CarritoPage() {
   const jwt           = useSessionStore((s) => s.jwt)
   const numeroMesa    = useSessionStore((s) => s.numeroMesa)
   const restauranteId = useSessionStore((s) => s.restauranteId)
-  const fetchMenu     = usePublicMenuStore((s) => s.fetchMenu)
+  // `actualizarMenu` y no `fetchMenu`: si la carta de este restaurante ya está cargada se vuelve a pedir sin el spinner (B-141)
+  const actualizarMenu = usePublicMenuStore((s) => s.actualizarMenu)
+  const fetchMenu = usePublicMenuStore((s) => s.fetchMenu)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [exito, setExito] = useState(false)
@@ -49,8 +52,14 @@ export function CarritoPage() {
   // Al abrir el carrito se pide el menú de nuevo: si hay un descuento nuevo (o ya se sacó), los precios del
   // carrito se corrigen y se avisa. Es lo que después cobra el servidor.
   useEffect(() => {
-    if (restauranteId) void fetchMenu(restauranteId)
-  }, [restauranteId, fetchMenu])
+    if (!restauranteId) return
+    void actualizarMenu(restauranteId).then(() => {
+      // `actualizarMenu` no toca la carta de otro restaurante (se estaba mirando una desde Discovery): el carrito, que es de
+      // esta mesa, la necesita para corregir sus precios
+      const { menu, loading } = usePublicMenuStore.getState()
+      if (!menuEsDe(menu, restauranteId) && (menu !== null || loading)) void fetchMenu(restauranteId)
+    })
+  }, [restauranteId, actualizarMenu, fetchMenu])
 
   // Al confirmar cambia toda la pantalla sin cambiar de ruta: el foco va al título de la confirmación, y el lector lo dice.
   useEffect(() => {
@@ -78,7 +87,12 @@ export function CarritoPage() {
       setPedidoConfirmado(resultado as PedidoConfirmado)
       setExito(true)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error al enviar el pedido')
+      // Si se cortó la conexión no se sabe si el pedido llegó: que mire antes de reenviarlo, o la cocina lo recibe dos veces
+      setError(
+        esErrorDeRed(e)
+          ? 'No pudimos confirmar si tu pedido llegó. Mirá en "Mis pedidos" antes de volver a enviarlo.'
+          : e instanceof Error ? e.message : 'Error al enviar el pedido',
+      )
     } finally {
       setLoading(false)
     }

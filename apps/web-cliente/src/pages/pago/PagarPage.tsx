@@ -6,19 +6,12 @@ import { useSessionStore } from '../../store/sessionStore'
 import { api } from '../../services/api'
 import { C } from '../../theme'
 import { anunciar } from '../../utils/anunciador'
+import { filasDeLaCuenta, subtotalDeLaCuenta, type PedidoDeLaCuenta } from '../../utils/cuentaDeLaMesa'
 import { formatearPrecio } from '../../utils/precio'
 import { EncabezadoPantalla, InsigniaMesa, MarcoPantalla } from '../../components/PantallaComensal'
 import { estadoCargando, estadoError, estadoVacio } from '../../components/estadosPantalla'
 
-interface PedidoSesion {
-  id: string
-  items: Array<{
-    id: string
-    cantidad: number
-    precioUnitario: number
-    item: { nombre: string }
-  }>
-}
+type PedidoSesion = PedidoDeLaCuenta & { id: string }
 
 /** Las columnas de la cuenta: lo que se ve (corto, para que entre) y lo que dice el lector (entero). */
 const COLUMNAS_DE_LA_CUENTA = [
@@ -79,21 +72,9 @@ export function PagarPage() {
 
   useEffect(() => { cargar() }, [jwt]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const total = pedidos
-    .flatMap((p) => p.items)
-    .reduce((acc, i) => acc + Number(i.precioUnitario) * i.cantidad, 0)
-
-  const itemsAgrupados = Object.values(
-    pedidos.flatMap((p) => p.items).reduce<Record<string, { nombre: string; precioUnitario: number; cantidad: number }>>(
-      (acc, i) => {
-        const key = i.item.nombre
-        if (!acc[key]) acc[key] = { nombre: key, precioUnitario: Number(i.precioUnitario), cantidad: 0 }
-        acc[key].cantidad += i.cantidad
-        return acc
-      },
-      {},
-    ),
-  )
+  // Una fila por plato con sus modificaciones, sin lo que el mozo canceló ni lo anulado: el subtotal es la suma de sus filas (B-115)
+  const itemsAgrupados = filasDeLaCuenta(pedidos)
+  const total = subtotalDeLaCuenta(itemsAgrupados)
 
   const bloqueadoPorSaldo = saldoPendiente !== null && saldoPendiente <= 0
 
@@ -359,13 +340,16 @@ export function PagarPage() {
               {itemsAgrupados.map((item, idx) => {
                 const separador = idx > 0 ? '1px solid #F3F4F6' : undefined
                 return (
-                  <tr key={item.nombre}>
+                  <tr key={item.clave}>
                     <th scope="row" style={{
                       fontFamily: 'Inter, sans-serif', fontWeight: 400, fontSize: 13, color: C.text,
                       textAlign: 'left', padding: '10px 0 4px', borderTop: separador,
                       overflowWrap: 'anywhere', verticalAlign: 'top',
                     }}>
                       {item.nombre}
+                      {item.modificaciones && (
+                        <span style={{ display: 'block', fontSize: 11, color: C.gray, marginTop: 2 }}>{item.modificaciones}</span>
+                      )}
                     </th>
                     <td style={{
                       fontFamily: 'Inter, sans-serif', fontSize: 13, color: C.text,

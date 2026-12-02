@@ -10,6 +10,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { AvisoDeMesasFiltradas } from '../../components/AvisoDeMesasFiltradas'
 import { useCajasAbiertas } from '../../store/cajasStore'
 import { DescuentoBadge, ItemMenuFila, PrecioConDescuento, precioVigenteDe, tieneDescuento } from '@menyu/ui'
+import { ConfirmarAccion } from '@menyu/ui/confirmar'
 
 function getInitials(name?: string): string {
   if (!name) return '?'
@@ -392,11 +393,15 @@ export function TomaPedidosPage() {
   const [sesionActual, setSesionActual] = useState<SesionActual | null>(null)
   const [menuCats,     setMenuCats]     = useState<MenuCategoria[]>([])
   const [recomendados, setRecomendados] = useState<MenuItem[]>([])
+  const [descuentos,   setDescuentos]   = useState<MenuItem[]>([])
+  // El menú no cargó: no es lo mismo que "no hay ítems" (B-144)
+  const [fallaElMenu,  setFallaElMenu]  = useState(false)
   const [restauranteMenu, setRestauranteMenu] = useState<{ id: string; nombre: string; nombreSeccionRecomendados: string } | null>(null)
   const [menuLoading,  setMenuLoading]  = useState(false)
   const [busqueda,     setBusqueda]     = useState('')
-  const [catSel,       setCatSel]       = useState<string | null | 'recomendados'>(null)
+  const [catSel,       setCatSel]       = useState<string | null | 'recomendados' | 'descuentos'>(null)
   const [carrito,      setCarrito]      = useState<CarritoItem[]>([])
+  const [confirmandoSalida, setConfirmandoSalida] = useState(false)
   const [itemModal,      setItemModal]      = useState<MenuItem | null>(null)
   const [editingCartId,  setEditingCartId]  = useState<string | null>(null)
   const [modalInitial,   setModalInitial]   = useState<{ cantidad: number; removidos: Set<string>; agregados: Map<string, number>; nota: string } | null>(null)
@@ -438,13 +443,16 @@ export function TomaPedidosPage() {
   const cargarMenu = useCallback(async () => {
     if (!restauranteId) return
     setMenuLoading(true)
+    setFallaElMenu(false)
     try {
       const data = await api.menu.getByRestaurante(restauranteId)
       setMenuCats(data.categorias)
       setRecomendados(data.recomendados)
+      setDescuentos(data.descuentos ?? [])
       setRestauranteMenu(data.restaurante)
     } catch {
-      // no bloquea el flujo
+      // No bloquea el flujo, pero se dice: sin esto quedaba "Sin ítems encontrados" sin reintento (B-144)
+      setFallaElMenu(true)
     } finally {
       setMenuLoading(false)
     }
@@ -492,7 +500,8 @@ export function TomaPedidosPage() {
   }
 
   const handleEditarItem = (ci: CarritoItem) => {
-    const menuItem = menuCats.flatMap((c) => c.itemsDirectos).find((i) => i.id === ci.itemId)
+    // También los que no están en ninguna categoría: los de "Recomendados" y "Descuentos" (B-143)
+    const menuItem = [...menuCats.flatMap((c) => c.itemsDirectos), ...recomendados, ...descuentos].find((i) => i.id === ci.itemId)
     if (!menuItem) return
     const initialRemovidos = new Set(ci.mods.filter((m) => m.accion === 'QUITAR').map((m) => m.itemIngredienteId))
     const initialAgregados = new Map(ci.mods.filter((m) => m.accion === 'AGREGAR').map((m) => [m.itemIngredienteId, m.cantidad]))
@@ -549,6 +558,22 @@ export function TomaPedidosPage() {
     const q = busqueda.toLowerCase().trim()
     return recomendados.filter((item) => !q || item.nombre.toLowerCase().split(/\s+/).some((p) => p.startsWith(q)))
   }, [recomendados, busqueda])
+
+  const descuentosFiltrados = useMemo(() => {
+    const q = busqueda.toLowerCase().trim()
+    return descuentos.filter((item) => !q || item.nombre.toLowerCase().split(/\s+/).some((p) => p.startsWith(q)))
+  }, [descuentos, busqueda])
+
+  // Con platos en la comanda, salir del menú la vacía: se pregunta antes (B-144)
+  const irAMesas = () => {
+    setConfirmandoSalida(false)
+    setVista('mesas')
+    setCarrito([])
+  }
+  const salirDelMenu = () => {
+    if (carrito.length > 0) { setConfirmandoSalida(true); return }
+    irAMesas()
+  }
 
   // ── Vista C — Carrito ─────────────────────────────────────────────────────────
   if (vista === 'carrito') {
@@ -620,7 +645,7 @@ export function TomaPedidosPage() {
         <PageHeader
           title={`Mesa ${sesionActual?.numeroMesa ?? ''} · Nueva comanda`}
           icon={<ClipboardList size={18} />}
-          onBack={() => { setVista('mesas'); setCarrito([]) }}
+          onBack={salirDelMenu}
           userName={nombreMozo}
           userRole={rolMostrado}
           userInitials={getInitials(nombreMozo)}
@@ -647,6 +672,11 @@ export function TomaPedidosPage() {
             <button onClick={() => setCatSel(catSel === 'recomendados' ? null : 'recomendados')} style={{ padding: '6px 14px', borderRadius: 999, flexShrink: 0, background: catSel === 'recomendados' ? C.orange : 'white', color: catSel === 'recomendados' ? 'white' : '#374151', border: catSel === 'recomendados' ? 'none' : `1px solid ${C.border}`, fontFamily: 'Inter,sans-serif', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
               RECOMENDADOS
             </button>
+            {descuentos.length > 0 && (
+              <button onClick={() => setCatSel(catSel === 'descuentos' ? null : 'descuentos')} style={{ padding: '6px 14px', borderRadius: 999, flexShrink: 0, background: catSel === 'descuentos' ? C.orange : 'white', color: catSel === 'descuentos' ? 'white' : '#374151', border: catSel === 'descuentos' ? 'none' : `1px solid ${C.border}`, fontFamily: 'Inter,sans-serif', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
+                DESCUENTOS
+              </button>
+            )}
             {menuCats.map((cat) => (
               <button key={cat.id} onClick={() => setCatSel(cat.id === catSel ? null : cat.id)} style={{ padding: '6px 14px', borderRadius: 999, flexShrink: 0, background: cat.id === catSel ? C.orange : 'white', color: cat.id === catSel ? 'white' : '#374151', border: cat.id === catSel ? 'none' : `1px solid ${C.border}`, fontFamily: 'Inter,sans-serif', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
                 {cat.nombre}
@@ -657,6 +687,30 @@ export function TomaPedidosPage() {
           {/* Ítems */}
           {menuLoading ? (
             <p style={{ textAlign: 'center', fontFamily: 'Inter,sans-serif', fontSize: 14, color: C.textMuted, padding: '40px 0' }}>Cargando menú...</p>
+          ) : fallaElMenu && menuCats.length === 0 ? (
+            <div role="alert" style={{ textAlign: 'center', fontFamily: 'Inter,sans-serif', fontSize: 14, color: C.red, padding: '40px 0' }}>
+              No pudimos cargar el menú.
+              <div style={{ marginTop: 12 }}>
+                <button onClick={() => { void cargarMenu() }} style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: C.navy, color: 'white', fontFamily: 'Montserrat,sans-serif', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
+                  Reintentar
+                </button>
+              </div>
+            </div>
+          ) : catSel === 'descuentos' ? (
+            descuentosFiltrados.length === 0 ? (
+              <p style={{ textAlign: 'center', fontFamily: 'Inter,sans-serif', fontSize: 14, color: C.textMuted, padding: '40px 0' }}>Sin ítems encontrados.</p>
+            ) : (
+              <div>
+                <p style={{ fontFamily: 'Montserrat,sans-serif', fontWeight: 700, fontSize: 13, color: C.textSub, textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 10px', paddingBottom: 6, borderBottom: `1px solid ${C.border}` }}>
+                  Descuentos
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {descuentosFiltrados.map((item) => (
+                    <ItemMenuFila key={item.id} item={item} onAgregar={() => setItemModal(item)} />
+                  ))}
+                </div>
+              </div>
+            )
           ) : catSel === 'recomendados' ? (
             recomendadosFiltrados.length === 0 ? (
               <p style={{ textAlign: 'center', fontFamily: 'Inter,sans-serif', fontSize: 14, color: C.textMuted, padding: '40px 0' }}>Sin ítems encontrados.</p>
@@ -674,6 +728,18 @@ export function TomaPedidosPage() {
             )
           ) : (
             <>
+              {catSel === null && descuentosFiltrados.length > 0 && (
+                <div style={{ marginBottom: 24 }}>
+                  <p style={{ fontFamily: 'Montserrat,sans-serif', fontWeight: 700, fontSize: 13, color: C.textSub, textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 10px', paddingBottom: 6, borderBottom: `1px solid ${C.border}` }}>
+                    Descuentos
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {descuentosFiltrados.map((item) => (
+                      <ItemMenuFila key={item.id} item={item} onAgregar={() => setItemModal(item)} />
+                    ))}
+                  </div>
+                </div>
+              )}
               {catSel === null && recomendadosFiltrados.length > 0 && (
                 <div style={{ marginBottom: 24 }}>
                   <p style={{ fontFamily: 'Montserrat,sans-serif', fontWeight: 700, fontSize: 13, color: C.textSub, textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 10px', paddingBottom: 6, borderBottom: `1px solid ${C.border}` }}>
@@ -745,6 +811,18 @@ export function TomaPedidosPage() {
               setItemModal(null); setEditingCartId(null); setModalInitial(null)
               if (wasEditing) setVista('carrito')
             }}
+          />
+        )}
+
+        {/* Salir con platos cargados: una confirmación de la app, no el `window.confirm` del navegador (B-144) */}
+        {confirmandoSalida && (
+          <ConfirmarAccion
+            titulo="¿Salir de la comanda?"
+            texto="Todavía no la enviaste a cocina: si salís, se pierden los platos que cargaste."
+            confirmar="Sí, salir"
+            cancelar="Seguir pidiendo"
+            onConfirmar={irAMesas}
+            onCancelar={() => setConfirmandoSalida(false)}
           />
         )}
       </div>

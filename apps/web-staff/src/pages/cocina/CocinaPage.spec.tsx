@@ -404,6 +404,37 @@ describe('CocinaPage', () => {
       expect(screen.queryByText('Mesa 7')).not.toBeInTheDocument()
     })
 
+    // B-142: editar o anular un pedido que cocina todavía no tenía (sigue pendiente) hacía sonar la pantalla
+    it('una edición de un pedido que cocina no tiene no suena', async () => {
+      await abrir([EN_PREP], [])
+
+      recibir('editado', pedido('otro-7', 'en_preparacion'))
+
+      expect(tonos).toEqual([])
+    })
+
+    it('uno anulado que cocina nunca tuvo no suena ni aparece tachado', async () => {
+      await abrir([EN_PREP], [])
+
+      recibir('editado', { ...pedido('pendiente-9', 'anulado') })
+
+      expect(tonos).toEqual([])
+      expect(screen.queryByText('Mesa 9')).not.toBeInTheDocument()
+      expect(screen.queryByText('Anulado')).not.toBeInTheDocument()
+    })
+
+    it('un pedido que llega y se anula antes de que la pantalla se vuelva a dibujar queda tachado igual', async () => {
+      await abrir([EN_PREP], [])
+      const nuevo = pedido('nuevo-8', 'en_preparacion')
+
+      await act(async () => {
+        oyentes.nuevo!(como(nuevo))
+        oyentes.editado!(como({ ...nuevo, estado: 'anulado' }))
+      })
+
+      expect(within(tarjeta('8')).getByText('Anulado')).toBeInTheDocument()
+    })
+
     it('uno anulado queda tachado en preparación 3 minutos y después se va', async () => {
       await abrir([EN_PREP], [])
       vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -437,7 +468,8 @@ describe('CocinaPage', () => {
       await vi.waitFor(() => expect(screen.queryByText('Mesa 2')).not.toBeInTheDocument())
     })
 
-    it('si falla vuelve al estado anterior', async () => {
+    // B-130: si fallaba, la tarjeta volvía a su columna sin decir nada
+    it('si falla vuelve al estado anterior y avisa que no se pudo', async () => {
       pedidosApi.cambiarEstado.mockRejectedValue(new Error('caído'))
       await abrir()
 
@@ -445,6 +477,33 @@ describe('CocinaPage', () => {
 
       await vi.waitFor(() => expect(within(tarjeta('1')).getByRole('button', { name: 'Listo' })).toBeEnabled())
       expect(within(tarjeta('1')).getByText('En preparación')).toBeInTheDocument()
+      expect(screen.getByText('No se pudo marcar el pedido como listo. Probá de nuevo.')).toBeInTheDocument()
+    })
+
+    it('si el pedido ya había cambiado (400), no es un error: se vuelve a leer la lista', async () => {
+      pedidosApi.cambiarEstado.mockRejectedValue(Object.assign(new Error('Transición inválida'), { status: 400 }))
+      await abrir()
+      pedidosApi.getByRestaurante.mockClear()
+
+      fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'Listo' }))
+
+      await vi.waitFor(() => expect(pedidosApi.getByRestaurante).toHaveBeenCalled())
+      expect(screen.queryByText(/No se pudo marcar/)).not.toBeInTheDocument()
+    })
+
+    // B-127: los minutos y la urgencia (a los 20) no avanzaban solos en una cocina tranquila
+    it('los minutos de espera avanzan solos', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        await abrir([pedido('prep-1', 'en_preparacion', { createdAt: new Date().toISOString() })], [])
+        expect(tarjeta('1')).toHaveTextContent('0min')
+
+        await act(async () => { vi.advanceTimersByTime(3 * 60 * 1000) })
+
+        expect(tarjeta('1')).toHaveTextContent('3min')
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })

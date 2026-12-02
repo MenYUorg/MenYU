@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { api, type SesionHistorial } from '../../services/api'
 import { perfilDePrueba, membresiaDeRestaurante, reiniciarSesionDePrueba } from '../../test/authClient'
@@ -168,13 +168,36 @@ describe('HistorialPage (mozo)', () => {
     expect(screen.getByText('1 pedido')).toBeInTheDocument()
   })
 
-  it('mientras carga lo dice; si falla, no hay sesiones', async () => {
-    historial.mockRejectedValue(new Error('caído'))
+  // B-119: con la carga caída decía "No hay sesiones cerradas en este período"
+  it('mientras carga lo dice; si falla, lo dice y ofrece reintentar (no dice que no hay sesiones)', async () => {
+    historial.mockRejectedValueOnce(new Error('caído'))
 
     abrir()
 
     expect(screen.getByText('Cargando sesiones…')).toBeInTheDocument()
-    expect(await screen.findByText('No hay sesiones cerradas en este período.')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar el historial')
+    expect(screen.queryByText('No hay sesiones cerradas en este período.')).not.toBeInTheDocument()
+
+    historial.mockResolvedValue([MESA_4])
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+    expect(await screen.findByText('4')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // B-147: la respuesta de "Mes" podía llegar después de la de "Hoy" y pisarla
+  it('si llega tarde la respuesta de un período que ya no es el elegido, no pisa la del actual', async () => {
+    let soltarHoy!: (s: SesionHistorial[]) => void
+    historial.mockImplementationOnce(() => new Promise<SesionHistorial[]>((r) => { soltarHoy = r }))
+    historial.mockResolvedValueOnce([MESA_12])
+    abrir()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ayer' }))
+    await screen.findByText('12')
+    await act(async () => { soltarHoy([MESA_4]) })
+
+    expect(screen.getByText('12')).toBeInTheDocument()
+    expect(screen.queryByText('1 pedido')).not.toBeInTheDocument()
   })
 
   describe('detalle', () => {

@@ -122,6 +122,32 @@ describe('PagosMozo', () => {
     expect(await screen.findByText('Sin mesas activas')).toBeInTheDocument()
   })
 
+  // B-119: con la carga caída decía "Sin mesas activas": el mozo creía que no había nada para cobrar
+  it('si la carga falla lo dice y ofrece reintentar, en lugar de decir que no hay mesas', async () => {
+    activasApi.mockRejectedValueOnce(new Error('caído'))
+    abrir()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar las mesas para cobrar')
+    expect(screen.queryByText('Sin mesas activas')).not.toBeInTheDocument()
+
+    activasApi.mockResolvedValue([sesion('ses-1', '4')])
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+    expect(await screen.findByText('Mesa 4')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('si falla una actualización con las mesas ya a la vista, las deja y avisa que pueden estar desactualizadas', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    await abrirCon([sesion('ses-1', '4')])
+    activasApi.mockRejectedValueOnce(new Error('caído'))
+
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos actualizar las mesas')
+    expect(screen.getByText('Mesa 4')).toBeInTheDocument()
+  })
+
   it('cobra la mesa sin mandar mozoId: el backend lo deduce de la cuenta', async () => {
     await abrirCon([sesion('ses-1', '4')])
 

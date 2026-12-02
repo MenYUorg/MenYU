@@ -9,6 +9,8 @@ import { perfilDeOwner, reiniciarSesionDePrueba, sesionDePrueba } from '../../te
 let rolActual: 'OWNER' | 'GERENTE' | null = 'OWNER'
 let contextoCargado = true
 let restauranteElegido = 'rest-1'
+let errorDeCargaDelContexto: string | null = null
+const reintentarContexto = vi.hoisted(() => vi.fn())
 
 vi.mock('@menyu/auth-client', async () => (await import('../../test/authClient')).moduloSimulado())
 
@@ -25,6 +27,8 @@ vi.mock('../../store/contextStore', async (importOriginal) => ({
     setRestaurante: vi.fn(),
     loadContext: cargarContexto,
     cargado: contextoCargado,
+    errorDeCarga: errorDeCargaDelContexto,
+    reintentarContexto,
   }),
   useRolActual: () => rolActual,
 }))
@@ -58,6 +62,8 @@ describe('AdminLayout', () => {
     localStorage.clear()
     rolActual = 'OWNER'
     contextoCargado = true
+    errorDeCargaDelContexto = null
+    reintentarContexto.mockReset()
     restauranteElegido = 'rest-1'
     reiniciarSesionDePrueba()
     sesionDePrueba.perfil = perfilDeOwner()
@@ -78,6 +84,33 @@ describe('AdminLayout', () => {
     expect(screen.queryByText('Contenido del menú')).not.toBeInTheDocument()
     expect(screen.getByRole('navigation')).toBeInTheDocument()
     expect(cargarContexto).toHaveBeenCalled()
+  })
+
+  // B-123: con la API caída, las pantallas decían "Sin restaurante" y "No hay platos" sin explicar nada
+  it('si el contexto no se pudo cargar, avisa con "Reintentar" en lugar de la pantalla', async () => {
+    simularPantalla(ESCRITORIO)
+    errorDeCargaDelContexto = 'No pudimos cargar tus restaurantes. Revisá tu conexión y probá de nuevo.'
+
+    renderLayout()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('No pudimos cargar tus restaurantes')
+    expect(screen.queryByText('Contenido del menú')).not.toBeInTheDocument()
+    expect(screen.getByRole('navigation')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+    expect(reintentarContexto).toHaveBeenCalledTimes(1)
+  })
+
+  it('mientras reintenta no muestra el error viejo: solo "Cargando…"', () => {
+    simularPantalla(ESCRITORIO)
+    contextoCargado = false
+    errorDeCargaDelContexto = 'No pudimos cargar tus restaurantes.'
+
+    renderLayout()
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando…')
   })
 
   // B-71: lo que cada pantalla tenía cargado del restaurante anterior no puede quedar a la vista del nuevo

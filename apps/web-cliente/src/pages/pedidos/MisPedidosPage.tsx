@@ -154,9 +154,8 @@ function PedidoCard({ pedido }: { pedido: PedidoCliente }) {
           fontSize:     12,
           color:        C.gray,
           margin:       '0 0 10px',
-          overflow:     'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace:   'nowrap',
+          // Todo el pedido a la vista: en el celular un pedido con varios platos se cortaba con "…" (B-133)
+          overflowWrap: 'anywhere',
         }}>
           {resumen}
         </p>

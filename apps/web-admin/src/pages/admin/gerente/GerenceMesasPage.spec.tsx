@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { io } from 'socket.io-client'
 import { api, type MesaConQr, type SesionActiva } from '../../../services/api'
+import { imprimirQr } from '../../../utils/imprimirQr'
 import { GerenceMesasPage } from './GerenceMesasPage'
 
 let restauranteActual: string | null = 'rest-1'
@@ -25,6 +26,7 @@ const socket = {
   disconnect: vi.fn(),
 }
 vi.mock('socket.io-client', () => ({ io: vi.fn(() => socket) }))
+vi.mock('../../../utils/imprimirQr', () => ({ imprimirQr: vi.fn() }))
 
 const mesasApi = vi.mocked(api.mesas)
 const sesionesApi = vi.mocked(api.sessions)
@@ -363,7 +365,8 @@ describe('GerenceMesasPage', () => {
       expect(within(tile('2')).getByText('Libre')).toBeInTheDocument()
     })
 
-    it('"QR y PIN" muestra el PIN y el QR, imprime y regenera (no con la mesa ocupada)', async () => {
+    // B-121 y B-122: la tarjeta de 8 × 11 cm se imprime desde un iframe, y regenerar el QR pide confirmación
+    it('"QR y PIN" muestra el PIN y el QR, imprime y regenera con confirmación (no con la mesa ocupada)', async () => {
       const abrirVentana = vi.spyOn(window, 'open').mockImplementation(() => null)
       mesasApi.regenerarQr.mockResolvedValue({ ...LIBRE, qrImage: 'data:nuevo' })
       await abrirConMesas()
@@ -372,15 +375,46 @@ describe('GerenceMesasPage', () => {
       fireEvent.click(screen.getByRole('button', { name: /QR y PIN/ }))
       expect(screen.getByText('481')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: /Imprimir QR/ }))
-      expect(abrirVentana).toHaveBeenCalledWith(LIBRE.qrImage, '_blank')
+      expect(imprimirQr).toHaveBeenCalledWith({ numero: LIBRE.numero, pin: LIBRE.pin, qrImage: LIBRE.qrImage })
+      expect(abrirVentana).not.toHaveBeenCalled()
 
       fireEvent.click(screen.getByRole('button', { name: /Regenerar QR/ }))
+      expect(screen.getByText('¿Regenerar el QR de la mesa 1?')).toBeInTheDocument()
+      expect(mesasApi.regenerarQr).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Sí, regenerar' }))
       await vi.waitFor(() => expect(screen.getByAltText('QR Mesa 1')).toHaveAttribute('src', 'data:nuevo'))
       expect(mesasApi.regenerarQr).toHaveBeenCalledWith('m1')
+      expect(screen.queryByText('¿Regenerar el QR de la mesa 1?')).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByAltText('QR Mesa 1').closest('div[style*="position: fixed"]') as HTMLElement)
       expect(screen.queryByAltText('QR Mesa 1')).not.toBeInTheDocument()
       abrirVentana.mockRestore()
+    })
+
+    it('si se cancela la confirmación, el QR no se regenera', async () => {
+      await abrirConMesas()
+      fireEvent.click(tile('1'))
+      fireEvent.click(screen.getByRole('button', { name: /QR y PIN/ }))
+
+      fireEvent.click(screen.getByRole('button', { name: /Regenerar QR/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+      expect(screen.queryByText('¿Regenerar el QR de la mesa 1?')).not.toBeInTheDocument()
+      expect(mesasApi.regenerarQr).not.toHaveBeenCalled()
+      expect(screen.getByAltText('QR Mesa 1')).toHaveAttribute('src', LIBRE.qrImage)
+    })
+
+    it('si falla regenerar el QR, se ve el motivo y no queda la confirmación abierta', async () => {
+      mesasApi.regenerarQr.mockRejectedValue(new Error('La mesa tiene gente'))
+      await abrirConMesas()
+      fireEvent.click(tile('1'))
+      fireEvent.click(screen.getByRole('button', { name: /QR y PIN/ }))
+
+      fireEvent.click(screen.getByRole('button', { name: /Regenerar QR/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Sí, regenerar' }))
+
+      expect(await screen.findByText(/No se pudo regenerar el QR: La mesa tiene gente/)).toBeInTheDocument()
+      expect(screen.queryByText('¿Regenerar el QR de la mesa 1?')).not.toBeInTheDocument()
     })
 
     it('con la mesa ocupada no deja regenerar el QR; la X cierra el modal', async () => {

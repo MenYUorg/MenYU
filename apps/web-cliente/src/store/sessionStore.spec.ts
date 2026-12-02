@@ -127,6 +127,21 @@ describe('sessionStore', () => {
       expect(useComensalStore.getState().comensalId).toBe(queda)
     })
 
+    // B-113: los platos sin enviar son de la mesa donde se agregaron
+    it.each([
+      ['otra sesión', 0, 'sesion-vieja'],
+      ['la misma sesión', 1, 'sesion-abc'],
+    ])('al entrar a %s, el carrito sin enviar queda con %i ítems', async (_caso, quedan, anterior) => {
+      const { api } = await import('../services/api')
+      vi.mocked(api.sessions.open).mockResolvedValue(SESION_RESPONSE)
+      useSessionStore.setState({ sesionId: anterior })
+      useCarritoStore.getState().agregar({ itemMenuId: 'item-1', nombre: 'Rabas', precioUnitario: 3100, cantidad: 1, modificaciones: [] })
+
+      await useSessionStore.getState().openSession({ qrToken: 'qr-abc' })
+
+      expect(useCarritoStore.getState().items).toHaveLength(quedan)
+    })
+
     it('respuesta exitosa → actualiza el estado con los datos de sesión', async () => {
       const { api } = await import('../services/api')
       vi.mocked(api.sessions.open).mockResolvedValue(SESION_RESPONSE)

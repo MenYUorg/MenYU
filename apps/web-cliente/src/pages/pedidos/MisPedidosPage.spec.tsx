@@ -57,6 +57,23 @@ describe('MisPedidosPage', () => {
     expect(screen.getByText('pantalla del menú')).toBeInTheDocument()
   })
 
+  // B-133: el resumen se cortaba con "…" y no se podía ver qué se había pedido
+  it('el resumen de los platos sigue en varias líneas: no se corta con "…"', () => {
+    estado.pedidos = [{
+      ...pedido('pedido-largo', 'pendiente', '20:37'),
+      items: ['Milanesa Napo', 'Bowl de Quinoa', 'Empanada de Carne', 'Cerveza Artesanal'].map((nombre, i) => ({
+        id: `pl-${i}`, cantidad: 1, item: { nombre },
+      })),
+    }]
+
+    abrir()
+
+    const resumen = screen.getByText('1× Milanesa Napo · 1× Bowl de Quinoa · 1× Empanada de Carne · 1× Cerveza Artesanal')
+    expect(resumen).not.toHaveStyle({ whiteSpace: 'nowrap' })
+    expect(resumen).not.toHaveStyle({ textOverflow: 'ellipsis' })
+    expect(resumen).not.toHaveStyle({ overflow: 'hidden' })
+  })
+
   it('si falla muestra el error y "Reintentar" recarga', () => {
     estado.error = 'No se pudieron cargar tus pedidos'
     const recargar = vi.fn()
@@ -172,7 +189,6 @@ describe('MisPedidosPage', () => {
       abrir()
 
       expect(screen.getByText('3× Milanesa · 1× Agua')).toBeInTheDocument()
-      expect(screen.getByText('3× Milanesa · 1× Agua')).toHaveStyle({ whiteSpace: 'nowrap' })
       expect(screen.queryByText('Modificado')).not.toBeInTheDocument()
       expect(screen.queryByText('Cancelado')).not.toBeInTheDocument()
     })

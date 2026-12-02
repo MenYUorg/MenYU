@@ -16,6 +16,7 @@ import {
 import type { ColumnaDeCocina, Pestania } from '../../utils/comandasDeCocina'
 import { imprimirPedido, conectarImpresora, impresoraConectada, testPrint } from '../../services/impresora'
 import { marcarEntrada, sembrarEntradas } from '../../utils/entradasACocina'
+import { yaEstabaResuelto } from '../../utils/yaResuelto'
 
 // ── Palette & WS ──────────────────────────────────────────────────────────────
 const C = {
@@ -304,6 +305,15 @@ export function CocinaPage() {
   const [eleccion,   setEleccion]   = useState<string | null>(() => (restauranteId ? comandaRecordada(restauranteId) : null))
   const [conectada,  setConectada]  = useState<boolean>(impresoraConectada())
   const anuladosTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  // Los minutos de espera se calculan al dibujar: este contador los refresca sin esperar a otro evento (B-127)
+  const [, setLatido] = useState(0)
+  useEffect(() => {
+    const temporizador = setInterval(() => setLatido((n) => n + 1), 30_000)
+    return () => clearInterval(temporizador)
+  }, [])
+  // Lo que el socket lee sin volver a suscribirse: qué pedidos tiene cocina ahora
+  const pedidosRef = useRef<PedidoRico[]>([])
+  useEffect(() => { pedidosRef.current = pedidos })
   // Lo que el socket y las respuestas tardías leen sin volver a suscribirse; se sincronizan en efectos.
   const restauranteIdRef = useRef(restauranteId)
   const pestaniaRef = useRef<Pestania>(null)
@@ -389,17 +399,21 @@ export function CocinaPage() {
       const rico = pedido as unknown as PedidoRico
       if (!ESTADOS_COCINA.includes(rico.estado as EstadoPedido)) return
       alEntrarACocina(rico)
+      // El ref se pone al día acá y no solo después de dibujar: una edición que llega pegada a este aviso lo mira (B-142)
+      if (!pedidosRef.current.some((p) => p.id === rico.id)) pedidosRef.current = [rico, ...pedidosRef.current]
       setPedidos((prev) => prev.some((p) => p.id === rico.id) ? prev : [rico, ...prev])
     })
 
     const unsubActualizado = socketService.onPedidoActualizado((pedido: Pedido) => {
       const rico = pedido as unknown as PedidoRico
       if (!ESTADOS_COCINA.includes(rico.estado as EstadoPedido)) {
+        pedidosRef.current = pedidosRef.current.filter((p) => p.id !== rico.id)
         setPedidos((prev) => prev.filter((p) => p.id !== rico.id))
         return
       }
       // mozo avanzó pendiente → en_preparacion (sin efectos dentro del updater: StrictMode lo corre dos veces)
       alEntrarACocina(rico)
+      if (!pedidosRef.current.some((p) => p.id === rico.id)) pedidosRef.current = [rico, ...pedidosRef.current]
       setPedidos((prev) => {
         const idx = prev.findIndex((p) => p.id === rico.id)
         if (idx === -1) return [rico, ...prev]
@@ -409,6 +423,8 @@ export function CocinaPage() {
 
     const unsubEditado = socketService.onPedidoEditado((pedido: Pedido) => {
       const rico = pedido as unknown as PedidoRico
+      // Un pedido que cocina nunca tuvo (sigue pendiente, lo maneja el mozo) no suena ni aparece tachado (B-142)
+      if (!pedidosRef.current.some((p) => p.id === rico.id)) return
       if (rico.estado === 'anulado') {
         if (tieneAlgoVisible(rico.items, pestaniaRef.current, activasRef.current)) playSound('anulado')
         setPedidos((prev) => prev.filter((p) => p.id !== rico.id))
@@ -443,6 +459,7 @@ export function CocinaPage() {
   // decide si además lo cierra. Se marca de entrada (la tarjeta pasa a "Listo" en la pestania) y se vuelve atrás si falla.
   const handleListo = useCallback(async (id: string, pestaniaDelClic: Pestania) => {
     setLoadingIds((prev) => new Set(prev).add(id))
+    setError(null)
     const prev = pedidos.find((p) => p.id === id)
     const ahora = new Date().toISOString()
     setPedidos((all) => all.map((p) => {
@@ -461,12 +478,15 @@ export function CocinaPage() {
       } else {
         setPedidos((all) => all.map((p) => p.id === id ? updated : p))
       }
-    } catch {
+    } catch (e) {
       if (prev) setPedidos((all) => all.map((p) => p.id === id ? prev : p))
+      // Si el pedido ya había cambiado, se vuelve a leer la lista; si falló otra cosa, se dice (B-130)
+      if (yaEstabaResuelto(e)) void fetchAll()
+      else setError('No se pudo marcar el pedido como listo. Probá de nuevo.')
     } finally {
       setLoadingIds((prev) => { const n = new Set(prev); n.delete(id); return n })
     }
-  }, [pedidos, comandas])
+  }, [pedidos, comandas, fetchAll])
 
   // La pestaña se deriva en cada render: si la guardada se desactivó o no existe, vuelve a "Todas" sin tocar localStorage.
   const pestania = pestaniaVigente(eleccion, comandas)
@@ -589,7 +609,7 @@ export function CocinaPage() {
       )}
 
       {error && (
-        <div style={{ background: C.redBg, color: C.red, padding: '10px 20px', fontSize: 13 }}>{error}</div>
+        <div role="alert" style={{ background: C.redBg, color: C.red, padding: '10px 20px', fontSize: 13 }}>{error}</div>
       )}
 
       {/* Kanban — 2 columnas */}

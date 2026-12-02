@@ -7,10 +7,11 @@ import { axe } from '../../test/axe'
 import { ElegirNombrePage } from './ElegirNombrePage'
 
 vi.mock('../../services/api', () => ({
-  api: { comensales: { crear: vi.fn() } },
+  api: { comensales: { crear: vi.fn(), reclamar: vi.fn() } },
 }))
 
 const crearComensal = vi.mocked(api.comensales.crear)
+const reclamarComensal = vi.mocked(api.comensales.reclamar)
 
 function abrir() {
   return render(
@@ -29,6 +30,7 @@ const continuar = () => screen.getByRole('button', { name: /Continuar|Ingresando
 beforeEach(() => {
   sessionStorage.clear()
   crearComensal.mockReset().mockResolvedValue({ id: 'c-1', nombre: 'Ana' } as never)
+  reclamarComensal.mockReset()
   useSessionStore.setState({ sesionId: 'ses-1', jwt: 'jwt-mesa', esAnfitrion: false })
   useComensalStore.setState({ comensalId: null, nombre: null, error: null })
 })
@@ -43,6 +45,12 @@ describe('ElegirNombrePage', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('Escribí tu nombre para continuar.')
     expect(crearComensal).not.toHaveBeenCalled()
+  })
+
+  it('el nombre tiene el tope de largo del servidor (40)', () => {
+    abrir()
+
+    expect(campo()).toHaveAttribute('maxlength', '40')
   })
 
   it('con solo espacios cuenta como vacío', () => {
@@ -77,6 +85,94 @@ describe('ElegirNombrePage', () => {
 
     fireEvent.change(campo(), { target: { value: 'Ana M' } })
     expect(screen.queryByText('Nombre repetido en la mesa')).not.toBeInTheDocument()
+  })
+
+  // B-114: quien vuelve a entrar a la mesa (otra pestaña, la cámara del celular) no podía recuperar su nombre
+  describe('"¿Sos vos? Recuperar mi nombre"', () => {
+    const yaExiste = () => Object.assign(new Error('Ya existe un comensal con ese nombre en esta sesión'), { status: 409 })
+    const ponerElNombre = (nombre: string) => {
+      fireEvent.change(campo(), { target: { value: nombre } })
+      fireEvent.click(continuar())
+    }
+
+    it('si el nombre ya existe en la mesa, ofrece recuperarlo; con otro error no', async () => {
+      crearComensal.mockRejectedValue(yaExiste())
+      abrir()
+
+      ponerElNombre('Ana')
+
+      expect(await screen.findByRole('button', { name: '¿Sos vos? Recuperar mi nombre' })).toBeInTheDocument()
+    })
+
+    it('un error cualquiera no ofrece recuperar nada', async () => {
+      crearComensal.mockRejectedValue(new Error('Error al registrar el comensal'))
+      abrir()
+
+      ponerElNombre('Ana')
+
+      await screen.findByRole('alert')
+      expect(screen.queryByRole('button', { name: '¿Sos vos? Recuperar mi nombre' })).not.toBeInTheDocument()
+    })
+
+    it('pide el PIN de la mesa y, con el PIN correcto, entra con ese nombre y sigue al menú', async () => {
+      crearComensal.mockRejectedValue(yaExiste())
+      reclamarComensal.mockResolvedValue({ id: 'c-ana', nombre: 'Ana' } as never)
+      abrir()
+      ponerElNombre('Ana')
+
+      fireEvent.click(await screen.findByRole('button', { name: '¿Sos vos? Recuperar mi nombre' }))
+      const pin = screen.getByLabelText('PIN de la mesa')
+      expect(pin).toHaveFocus()
+      fireEvent.change(pin, { target: { value: '1234' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Recuperar mi nombre' }))
+
+      expect(await screen.findByText('pantalla del menú')).toBeInTheDocument()
+      expect(reclamarComensal).toHaveBeenCalledWith('jwt-mesa', 'ses-1', 'Ana', '1234')
+      expect(useComensalStore.getState().comensalId).toBe('c-ana')
+      expect(sessionStorage.getItem('menyu_comensal_id')).toBe('c-ana')
+    })
+
+    it('con un PIN equivocado dice lo que contesta el servidor y deja probar de nuevo', async () => {
+      crearComensal.mockRejectedValue(yaExiste())
+      reclamarComensal.mockRejectedValue(new Error('PIN incorrecto o el comensal no existe en esta sesión'))
+      abrir()
+      ponerElNombre('Ana')
+      fireEvent.click(await screen.findByRole('button', { name: '¿Sos vos? Recuperar mi nombre' }))
+
+      fireEvent.change(screen.getByLabelText('PIN de la mesa'), { target: { value: '0000' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Recuperar mi nombre' }))
+
+      expect(await screen.findByText('PIN incorrecto o el comensal no existe en esta sesión')).toBeInTheDocument()
+      // El error queda enlazado con el campo, para quien usa un lector de pantalla
+      const campo = screen.getByLabelText('PIN de la mesa')
+      expect(campo).toHaveAttribute('aria-invalid', 'true')
+      expect(document.getElementById(campo.getAttribute('aria-describedby')!)).toHaveTextContent('PIN incorrecto')
+      expect(screen.queryByText('pantalla del menú')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Recuperar mi nombre' })).toBeInTheDocument()
+    })
+
+    it('sin PIN no llama al servidor y dice qué falta', async () => {
+      crearComensal.mockRejectedValue(yaExiste())
+      abrir()
+      ponerElNombre('Ana')
+      fireEvent.click(await screen.findByRole('button', { name: '¿Sos vos? Recuperar mi nombre' }))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Recuperar mi nombre' }))
+
+      expect(screen.getByText('Escribí el PIN de tu mesa.')).toBeInTheDocument()
+      expect(reclamarComensal).not.toHaveBeenCalled()
+    })
+
+    it('si se cambia el nombre, deja de ofrecer recuperar el anterior', async () => {
+      crearComensal.mockRejectedValue(yaExiste())
+      abrir()
+      ponerElNombre('Ana')
+      await screen.findByRole('button', { name: '¿Sos vos? Recuperar mi nombre' })
+
+      fireEvent.change(campo(), { target: { value: 'Ana María' } })
+
+      expect(screen.queryByRole('button', { name: '¿Sos vos? Recuperar mi nombre' })).not.toBeInTheDocument()
+    })
   })
 
   it('sin sesión de mesa no registra nada', async () => {

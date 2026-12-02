@@ -116,6 +116,13 @@ export function ItemDetailPage() {
       else next.add(id)
       return next
     })
+    // Quitarlo y agregarlo a la vez se rechaza (B-139): lo último que se toca es lo que vale
+    setAgregados((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Map(prev)
+      next.delete(id)
+      return next
+    })
   }
 
   const fijarCantidadDelExtra = (ii: { id: string; cantidadMin: number; cantidadMax: number }, pedida: number) => {
@@ -126,6 +133,14 @@ export function ItemDetailPage() {
       else next.set(ii.id, nuevo)
       return next
     })
+    if (pedida > 0) {
+      setRemovidos((prev) => {
+        if (!prev.has(ii.id)) return prev
+        const next = new Set(prev)
+        next.delete(ii.id)
+        return next
+      })
+    }
   }
 
   const ingredientesRemovibles = (item.ingredientes ?? []).filter((ii) => ii.esOriginal && ii.esRemovible)
@@ -337,6 +352,7 @@ export function ItemDetailPage() {
               value={nota}
               onChange={(e) => setNota(e.target.value)}
               placeholder="(opcional)"
+              maxLength={500}
               rows={2}
               style={{
                 width:        '100%',

@@ -6,6 +6,7 @@ import type {
   PeticionAlAsistente,
 } from '@menyu/types'
 import { tokenParaAbrirMesa } from '../utils/cuenta'
+import { ErrorDeRed } from './errorDeRed'
 
 const BASE = import.meta.env.VITE_API_URL ?? ''
 
@@ -16,6 +17,26 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
   }
+}
+
+const MENSAJE_DATOS_NO_VALIDOS = 'Algún dato no es válido. Revisá lo que escribiste e intentá de nuevo.'
+const MENSAJE_ERROR_DEL_SERVIDOR = 'Hubo un problema de nuestro lado. Probá de nuevo en unos minutos.'
+
+/**
+ * Lo que lee la persona cuando el servidor rechaza un pedido: el texto del servidor si lo tiene, salvo en un 5xx ("Internal
+ * server error") y en una validación (una lista de textos en inglés, o "Error 400"), que se reemplazan por uno propio (B-132).
+ */
+function mensajeDelRechazo(cuerpo: Record<string, unknown>, status: number): string {
+  const mensaje = cuerpo['message']
+  if (status >= 500) {
+    // Un 503 con su propio texto lo manda el backend para la persona (por ejemplo, "No se pudo renovar la conexión con Mercado
+    // Pago"): se conserva. El 503 pelado ("Service Unavailable") y cualquier otro 5xx dicen lo genérico.
+    if (status === 503 && typeof mensaje === 'string' && mensaje.trim() && mensaje !== 'Service Unavailable') return mensaje
+    return MENSAJE_ERROR_DEL_SERVIDOR
+  }
+  if (Array.isArray(mensaje)) return MENSAJE_DATOS_NO_VALIDOS
+  if (typeof mensaje === 'string' && mensaje.trim()) return mensaje
+  return status === 400 ? MENSAJE_DATOS_NO_VALIDOS : `Error ${status}`
 }
 
 const oyentesDelRechazo = new Set<(token: string) => void>()
@@ -38,18 +59,23 @@ async function req<T>(
   const headers: Record<string, string> = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  let res: Response
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    // Sin conexión (o la respuesta se cortó): "Failed to fetch" o "Load failed" no le dicen nada a la persona
+    throw new ErrorDeRed()
+  }
   if (!res.ok) {
-    if (avisarElRechazo && token && (res.status === 401 || res.status === 403)) oyentesDelRechazo.forEach((oyente) => oyente(token))
     const err = (await res.json().catch(() => ({}))) as Record<string, unknown>
-    throw new ApiError(
-      typeof err['message'] === 'string' ? err['message'] : `Error ${res.status}`,
-      res.status,
-    )
+    // Pedir con la mesa ya cerrada vuelve como un 400 "Sesión no activa": también hay que mirar si la mesa sigue abierta (B-135)
+    const sesionCerrada = res.status === 400 && err['message'] === 'Sesión no activa'
+    if (avisarElRechazo && token && (res.status === 401 || res.status === 403 || sesionCerrada)) oyentesDelRechazo.forEach((oyente) => oyente(token))
+    throw new ApiError(mensajeDelRechazo(err, res.status), res.status)
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>

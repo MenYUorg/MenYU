@@ -112,6 +112,28 @@ describe('DefinirContrasenaPage (invitación sin token en la URL)', () => {
   })
 })
 
+describe('DefinirContrasenaPage (recuperación sin token en la URL)', () => {
+  // B-151: al recargar la página el token ya no está en la barra, y decía "Este link ya no sirve" aunque no se había usado
+  it('pide abrir de nuevo el link del mail, sin decir que ya no sirve, y ofrece pedir uno nuevo', () => {
+    cliente.actual = crearSupabaseSimulado()
+    renderizar('/restablecer-contrasena')
+
+    expect(screen.getByRole('heading', { name: 'Abrí el link del mail' })).toBeInTheDocument()
+    expect(screen.queryByText('Este link ya no sirve')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Pedir un link nuevo' })).toHaveAttribute('href', '/olvide-contrasena')
+    expect(screen.getByRole('link', { name: 'Ingresar' })).toHaveAttribute('href', '/')
+    expect(screen.queryByRole('button', { name: 'Guardar y entrar' })).not.toBeInTheDocument()
+  })
+
+  it('con el link del mail sigue mostrando el formulario', () => {
+    cliente.actual = crearSupabaseSimulado()
+    renderizar('/restablecer-contrasena?token_hash=hash-9&type=recovery')
+
+    expect(screen.queryByText('Abrí el link del mail')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar y entrar' })).toBeInTheDocument()
+  })
+})
+
 describe('DefinirContrasenaPage (recuperación)', () => {
   it('no ofrece Google', () => {
     cliente.actual = crearSupabaseSimulado()

@@ -202,19 +202,29 @@ describe('MozoPanel', () => {
       expect(screen.getByText('Listo hace 12 min')).toBeInTheDocument()
     })
 
-    it('si las consultas fallan sigue sin alertas', async () => {
-      llamadosApi.getAll.mockRejectedValue(new Error('caído'))
-      pedidosApi.getByRestaurante.mockRejectedValue(new Error('caído'))
+    // B-119: con la carga caída el panel decía "Sin alertas pendientes": el mozo creía que no había llamados
+    it('si las consultas fallan lo dice y ofrece reintentar, en lugar de decir que no hay alertas', async () => {
+      llamadosApi.getAll.mockRejectedValueOnce(new Error('caído'))
+      pedidosApi.getByRestaurante.mockRejectedValueOnce(new Error('caído'))
 
       abrir()
 
-      await vi.waitFor(() => expect(pedidosApi.getByRestaurante).toHaveBeenCalled())
-      expect(screen.getByText('Sin alertas pendientes')).toBeInTheDocument()
+      expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar los llamados y los pedidos listos')
+      expect(screen.queryByText('Sin alertas pendientes')).not.toBeInTheDocument()
+
+      llamadosApi.getAll.mockResolvedValue([llamado('ll-1', '4', null, 3)])
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+      expect(await screen.findByText('Mesa 4')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
 
-    it('"Atendido" marca el llamado y lo saca (también si el servidor falla)', async () => {
+    // El servidor contesta 400 "Este llamado ya fue atendido" si otro mozo se adelantó: la tarjeta sobra
+    const yaResuelto = (mensaje: string) => Object.assign(new Error(mensaje), { status: 400 })
+
+    it('"Atendido" marca el llamado y lo saca; si otro mozo ya lo atendió, también', async () => {
       llamadosApi.getAll.mockResolvedValue([llamado('ll-1', '4', null, 3), llamado('ll-2', '7', null, 5)])
-      llamadosApi.atender.mockResolvedValueOnce({} as never).mockRejectedValueOnce(new Error('caído'))
+      llamadosApi.atender.mockResolvedValueOnce({} as never).mockRejectedValueOnce(yaResuelto('Este llamado ya fue atendido'))
       abrir()
       await screen.findByText('Mesa 4')
 
@@ -225,6 +235,20 @@ describe('MozoPanel', () => {
       fireEvent.click(within(tarjeta('7')).getByRole('button', { name: /Atendido/ }))
       expect(within(tarjeta('7')).getByRole('button', { name: /Guardando…/ })).toBeDisabled()
       expect(await screen.findByText('Sin alertas pendientes')).toBeInTheDocument()
+    })
+
+    // B-116: con el servidor caído la tarjeta desaparecía como si se hubiera atendido, y el llamado seguía pendiente
+    it('si "Atendido" falla por otra cosa (sin conexión, error del servidor), la tarjeta se queda y lo dice', async () => {
+      llamadosApi.getAll.mockResolvedValue([llamado('ll-1', '4', null, 3)])
+      llamadosApi.atender.mockRejectedValueOnce(new Error('caído'))
+      abrir()
+      await screen.findByText('Mesa 4')
+
+      fireEvent.click(within(tarjeta('4')).getByRole('button', { name: /Atendido/ }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo marcar el llamado como atendido. Probá de nuevo.')
+      expect(screen.getByText('Mesa 4')).toBeInTheDocument()
+      expect(within(tarjeta('4')).getByRole('button', { name: /Atendido/ })).toBeEnabled()
     })
 
     it.each([
@@ -260,9 +284,9 @@ describe('MozoPanel', () => {
       expect(within(tarjeta('4')).getByRole('button', { name: /Atendido/ })).toBeInTheDocument()
     })
 
-    it('"Entregado" pasa el pedido a entregado y lo saca (también si el servidor falla)', async () => {
+    it('"Entregado" pasa el pedido a entregado y lo saca; si el pedido ya cambió de estado, también', async () => {
       pedidosApi.getByRestaurante.mockResolvedValue([pedidoListo('p-1', '9', 1), pedidoListo('p-2', '8', 2)])
-      pedidosApi.cambiarEstado.mockResolvedValueOnce({} as never).mockRejectedValueOnce(new Error('caído'))
+      pedidosApi.cambiarEstado.mockResolvedValueOnce({} as never).mockRejectedValueOnce(yaResuelto('Transición de estado inválida'))
       abrir()
       await screen.findByText('Mesa 9')
 
@@ -272,6 +296,35 @@ describe('MozoPanel', () => {
 
       fireEvent.click(within(tarjeta('8')).getByRole('button', { name: /Entregado/ }))
       expect(await screen.findByText('Sin alertas pendientes')).toBeInTheDocument()
+    })
+
+    it('si "Entregado" falla por otra cosa, la tarjeta se queda y lo dice', async () => {
+      pedidosApi.getByRestaurante.mockResolvedValue([pedidoListo('p-1', '9', 1)])
+      pedidosApi.cambiarEstado.mockRejectedValueOnce(new Error('caído'))
+      abrir()
+      await screen.findByText('Mesa 9')
+
+      fireEvent.click(within(tarjeta('9')).getByRole('button', { name: /Entregado/ }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo marcar el pedido como entregado. Probá de nuevo.')
+      expect(screen.getByText('Mesa 9')).toBeInTheDocument()
+    })
+
+    // B-127: "ahora" y "3 min" no avanzaban hasta que llegaba otro evento
+    it('los minutos de un llamado avanzan solos', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        llamadosApi.getAll.mockResolvedValue([llamado('ll-1', '4', null, 0)])
+        abrir()
+        await screen.findByText(/Mesa 4/)
+        expect(tarjeta('4')).toHaveTextContent('ahora')
+
+        await act(async () => { vi.advanceTimersByTime(3 * 60 * 1000) })
+
+        expect(tarjeta('4')).toHaveTextContent('3 min')
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

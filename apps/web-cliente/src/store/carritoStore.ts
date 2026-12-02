@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { MenuPublico } from '@menyu/types'
 import { repreciarItems } from '../utils/repreciarCarrito'
 
@@ -102,7 +102,8 @@ export const useCarritoStore = create<CarritoStore>()(
 
       total: () => get().items.reduce((acc, i) => acc + i.precioUnitario * i.cantidad, 0),
     }),
-    // Solo los ítems van al navegador: el aviso de precios es de una sola vez.
-    { name: 'menyu_carrito', partialize: (s) => ({ items: s.items }) },
+    // Solo los ítems van al navegador: el aviso de precios es de una sola vez. Van a sessionStorage, como la sesión de mesa:
+    // en localStorage el carrito sobrevivía a la pestaña y aparecía en la mesa siguiente o en otro restaurante (B-113).
+    { name: 'menyu_carrito', storage: createJSONStorage(() => sessionStorage), partialize: (s) => ({ items: s.items }) },
   ),
 )

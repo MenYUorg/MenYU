@@ -4,6 +4,7 @@ import type { Restaurante } from '@menyu/types'
 import { useContextStore, useRolActual } from '../../../store/contextStore'
 import { api } from '../../../services/api'
 import type { MesaConQr, SesionActiva } from '../../../services/api'
+import { imprimirQr } from '../../../utils/imprimirQr'
 
 // ── Palette ───────────────────────────────────────────────────────────────────
 const C = {
@@ -250,6 +251,7 @@ function ModalDetalle({
   const [loading,         setLoading]         = useState(false)
   const [error,           setError]           = useState<string | null>(null)
   const [confirmEliminar, setConfirmEliminar] = useState(false)
+  const [confirmRegenerar, setConfirmRegenerar] = useState(false)
   const ocupada = mesa.estado === 'ocupada'
 
   const handleRegenerarQr = async () => {
@@ -260,6 +262,8 @@ function ModalDetalle({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al regenerar QR')
     } finally {
+      // La confirmación tapaba el motivo si fallaba
+      setConfirmRegenerar(false)
       setLoading(false)
     }
   }
@@ -361,7 +365,7 @@ function ModalDetalle({
           {/* Footer fijo */}
           <div style={{ padding: '16px 24px', borderTop: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
             <button
-              onClick={() => window.open(mesa.qrImage, '_blank')}
+              onClick={() => imprimirQr({ numero: mesa.numero, pin: mesa.pin, qrImage: mesa.qrImage })}
               style={{ ...btnSecondary, color: C.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
             >
               <QrCode size={14} />
@@ -369,7 +373,7 @@ function ModalDetalle({
             </button>
 
             <button
-              onClick={() => { if (!loading && !ocupada) void handleRegenerarQr() }}
+              onClick={() => { if (!loading && !ocupada) setConfirmRegenerar(true) }}
               disabled={ocupada || loading}
               style={{
                 ...btnSecondary,
@@ -405,6 +409,18 @@ function ModalDetalle({
           </div>
         </div>
       </div>
+
+      {confirmRegenerar && (
+        <ModalConfirmar
+          title={`¿Regenerar el QR de la mesa ${mesa.numero}?`}
+          text="El QR que está impreso en la mesa va a dejar de servir: hay que imprimir el nuevo y ponerlo en su lugar. El PIN no cambia."
+          confirmLabel="Sí, regenerar"
+          confirmColor={C.orange}
+          loading={loading}
+          onConfirm={() => { void handleRegenerarQr() }}
+          onCancel={() => setConfirmRegenerar(false)}
+        />
+      )}
 
       {canDelete && confirmEliminar && (
         <ModalConfirmar
@@ -547,6 +563,7 @@ function ModalConfig({
   )
   const [saving,  setSaving]  = useState(false)
   const [saved,   setSaved]   = useState(false)
+  const [error,   setError]   = useState<string | null>(null)
   const [hovered, setHovered] = useState<'abierto' | 'seguro' | null>(null)
 
   const handleSelect = async (val: 'abierto' | 'seguro') => {
@@ -554,6 +571,7 @@ function ModalConfig({
     const prev = modo
     setModo(val)
     setSaving(true)
+    setError(null)
     try {
       await api.restaurantes.update(restaurante.id, { modoSesion: val })
       useContextStore.setState((s) => ({
@@ -564,7 +582,9 @@ function ModalConfig({
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch {
+      // Sin esto la selección volvía atrás sin decir por qué (B-150)
       setModo(prev)
+      setError('No se pudo guardar el cambio. Probá de nuevo.')
     } finally {
       setSaving(false)
     }
@@ -654,6 +674,12 @@ function ModalConfig({
             </div>
           ))}
         </div>
+
+        {error && (
+          <p role="alert" style={{ fontFamily: 'Inter,sans-serif', fontSize: 13, color: C.red, margin: '14px 0 0' }}>
+            {error}
+          </p>
+        )}
       </div>
     </div>
   )
@@ -827,7 +853,9 @@ export function TablesPage() {
 
       {/* Grid */}
       {!loading && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+        // Tres columnas como siempre en una pantalla ancha; en el celular y la tablet, las que entren con tarjetas de 250 px
+        // como mínimo (con `repeat(3, 1fr)` la tarjeta no entraba y quedaba cortada, B-134)
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, max(250px, calc((100% - 32px) / 3))), 1fr))', gap: 16 }}>
           {mesas.map((mesa) => (
             <MesaTile
               key={mesa.id}

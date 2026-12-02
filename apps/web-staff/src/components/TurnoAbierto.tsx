@@ -46,6 +46,8 @@ interface TurnoAbiertoProps {
   onTurnoCambio: (mensaje: string) => void
   /** El turno se cerró desde acá: la pantalla muestra el resultado. */
   onCerrado: (resultado: ResultadoDelCierre) => void
+  /** Cuántas veces se actualizó la pantalla con el turno a la vista: los movimientos vuelven a leer su lista (B-146). */
+  lecturas?: number
 }
 
 const mensajeDe = (e: unknown, porDefecto: string) => (e instanceof Error && e.message ? e.message : porDefecto)
@@ -55,7 +57,7 @@ const mensajeDe = (e: unknown, porDefecto: string) => (e instanceof Error && e.m
  * las mesas por mozo, los movimientos de caja y el cierre. "Reasignar mesas" pide la preparación cada vez (los mozos y
  * las mesas pueden haber cambiado) y arranca desde las asignaciones actuales del turno, no desde la precarga.
  */
-export function TurnoAbierto({ turno, restauranteId, onReasignado, onTurnoCambio, onCerrado }: TurnoAbiertoProps) {
+export function TurnoAbierto({ turno, restauranteId, onReasignado, onTurnoCambio, onCerrado, lecturas = 0 }: TurnoAbiertoProps) {
   const [reasignacion, setReasignacion] = useState<Reasignacion>({ estado: 'cerrada' })
 
   async function abrirEditor() {
@@ -166,7 +168,7 @@ export function TurnoAbierto({ turno, restauranteId, onReasignado, onTurnoCambio
         )}
       </section>
 
-      <MovimientosDelTurno turno={turno} onTurnoCambio={onTurnoCambio} />
+      <MovimientosDelTurno turno={turno} onTurnoCambio={onTurnoCambio} lecturas={lecturas} />
 
       <CierreDelTurno turno={turno} restauranteId={restauranteId} onCerrado={onCerrado} onTurnoCambio={onTurnoCambio} />
     </div>

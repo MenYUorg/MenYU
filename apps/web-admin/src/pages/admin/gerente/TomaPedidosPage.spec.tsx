@@ -268,6 +268,127 @@ describe('TomaPedidosPage (gerente)', () => {
     })
   })
 
+  // B-143: la carta del comensal muestra los platos con descuento aunque no tengan categoría; acá faltaban
+  describe('platos con descuento y sin categoría', () => {
+    const sopa = plato({ id: 'sopa', nombre: 'Sopa del día', precioDescuento: 400, porcentajeDescuento: 60, precioVigente: 400 })
+    const MENU_CON_DESCUENTOS = { ...MENU, recomendados: [], descuentos: [sopa] } as typeof MENU
+
+    it('"Todos" muestra la sección Descuentos y hay un filtro para verlos solos', async () => {
+      await abrirMenuDeLaMesa(MENU_CON_DESCUENTOS)
+
+      expect(screen.getByRole('button', { name: 'Agregar Sopa del día' })).toBeInTheDocument()
+      expect(screen.getByText('Descuentos', { selector: 'p' })).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'DESCUENTOS' }))
+
+      expect(screen.getByRole('button', { name: 'Agregar Sopa del día' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Agregar Milanesa' })).not.toBeInTheDocument()
+    })
+
+    it('sin platos con descuento no hay filtro ni sección', async () => {
+      await abrirMenuDeLaMesa()
+
+      expect(screen.queryByRole('button', { name: 'DESCUENTOS' })).not.toBeInTheDocument()
+      expect(screen.queryByText('Descuentos', { selector: 'p' })).not.toBeInTheDocument()
+    })
+
+    it('el plato agregado desde Descuentos se puede editar desde la comanda', async () => {
+      await abrirMenuDeLaMesa(MENU_CON_DESCUENTOS)
+      fireEvent.click(screen.getByRole('button', { name: 'Agregar Sopa del día' }))
+      fireEvent.click(botonAgregarALaComanda())
+      expect(await screen.findByText('Comanda · Mesa 5')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByText('Sopa del día'))
+
+      expect(await screen.findByRole('button', { name: /Agregar a la comanda|Guardar/ })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Sopa del día' })).toBeInTheDocument()
+    })
+  })
+
+  // B-144
+  describe('si el menú no carga o se sale con platos en la comanda', () => {
+    it('un menú que no carga lo dice y deja reintentar, en vez de "Sin ítems encontrados"', async () => {
+      vi.mocked(api.mesas.list).mockResolvedValue([MESA_LIBRE])
+      vi.mocked(api.sessions.openStaff).mockResolvedValue({
+        sesionId: 'sesion-1', mesaId: 'mesa-1', restauranteId: 'rest-1', codigoSesion: '042', numeroMesa: '5', esNueva: true,
+      })
+      vi.stubGlobal('fetch', vi.fn()
+        .mockResolvedValueOnce({ ok: false, json: () => Promise.resolve({}) })
+        .mockResolvedValue({ ok: true, json: () => Promise.resolve(MENU) }))
+      render(<TomaPedidosPage />)
+      fireEvent.click(await screen.findByText('Toca para abrir mesa'))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar el menú.')
+      expect(screen.queryByText('Sin ítems encontrados.')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+      expect(await screen.findAllByRole('button', { name: 'Agregar Milanesa' })).not.toHaveLength(0)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    describe('salir del menú con la comanda cargada', () => {
+      // La confirmación es un diálogo de la app (con el estilo de las demás), no el `window.confirm` del navegador
+      const dialogo = () => screen.queryByRole('alertdialog', { name: '¿Salir de la comanda?' })
+
+      /** Carga una milanesa a la comanda y vuelve al menú con "Seguir pidiendo". */
+      async function conUnPlatoEnLaComanda() {
+        await abrirMenuDeLaMesa()
+        abrirPlato('Milanesa')
+        fireEvent.click(botonAgregarALaComanda())
+        fireEvent.click(await screen.findByRole('button', { name: /Seguir pidiendo/ }))
+        await screen.findByText('Mesa 5 · Nueva comanda')
+      }
+
+      it('pregunta antes de salir; si se arrepiente, la comanda sigue', async () => {
+        const confirmarDelNavegador = vi.spyOn(window, 'confirm')
+        await conUnPlatoEnLaComanda()
+
+        fireEvent.click(screen.getByRole('button', { name: /Volver/ }))
+
+        expect(dialogo()).toHaveAccessibleDescription(/se pierden los platos que cargaste/)
+        expect(confirmarDelNavegador).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Seguir pidiendo' }))
+        expect(dialogo()).not.toBeInTheDocument()
+        expect(screen.getByText('Mesa 5 · Nueva comanda')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Agregar Milanesa' })).toBeInTheDocument()
+        // La comanda sigue con su plato: volver a salir vuelve a preguntar
+        fireEvent.click(screen.getByRole('button', { name: /Volver/ }))
+        expect(dialogo()).toBeInTheDocument()
+        confirmarDelNavegador.mockRestore()
+      })
+
+      it('si se confirma, vuelve a las mesas', async () => {
+        await conUnPlatoEnLaComanda()
+
+        fireEvent.click(screen.getByRole('button', { name: /Volver/ }))
+        fireEvent.click(screen.getByRole('button', { name: 'Sí, salir' }))
+
+        expect(dialogo()).not.toBeInTheDocument()
+        expect(await screen.findByText('Toca para abrir mesa')).toBeInTheDocument()
+      })
+
+      it('Escape también se arrepiente', async () => {
+        await conUnPlatoEnLaComanda()
+        fireEvent.click(screen.getByRole('button', { name: /Volver/ }))
+
+        fireEvent.keyDown(document, { key: 'Escape' })
+
+        expect(dialogo()).not.toBeInTheDocument()
+        expect(screen.getByText('Mesa 5 · Nueva comanda')).toBeInTheDocument()
+      })
+
+      it('con la comanda vacía no pregunta nada', async () => {
+        await abrirMenuDeLaMesa()
+
+        fireEvent.click(screen.getByRole('button', { name: /Volver/ }))
+
+        expect(dialogo()).not.toBeInTheDocument()
+        expect(await screen.findByText('Toca para abrir mesa')).toBeInTheDocument()
+      })
+    })
+  })
+
   describe('comanda', () => {
     it('la línea y el total usan el precio con descuento más los extras', async () => {
       await abrirMenuDeLaMesa()

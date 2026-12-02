@@ -229,6 +229,64 @@ describe('PedidosPage', () => {
       expect(await screen.findByText('Mesa 3')).toBeInTheDocument()
     })
 
+    // B-130: una falla del servidor dejaba la tarjeta como estaba y no decía nada
+    describe('cuando el servidor falla', () => {
+      const falla = (status: number, mensaje = 'boom') => Object.assign(new Error(mensaje), { status })
+
+      it('al avanzar un pedido, la tarjeta vuelve a su estado y se dice que no se pudo', async () => {
+        cambiarEstado.mockRejectedValueOnce(falla(500))
+        await abrir()
+
+        fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo pasar el pedido a «En preparación»')
+        expect(within(tarjeta('1')).getByText('Pendiente')).toBeInTheDocument()
+      })
+
+      it('al marcar entregado, el pedido vuelve y se dice que no se pudo', async () => {
+        cambiarEstado.mockRejectedValueOnce(falla(500))
+        await abrir()
+
+        fireEvent.click(within(tarjeta('3')).getByRole('button', { name: /Marcar entregado/ }))
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo marcar el pedido como entregado')
+        expect(await screen.findByText('Mesa 3')).toBeInTheDocument()
+      })
+
+      it('si el pedido ya había cambiado (400 o 404) no avisa de un error: vuelve a leer el tablero', async () => {
+        cambiarEstado.mockRejectedValueOnce(falla(400, 'Transición inválida'))
+        await abrir()
+        const antes = listar.mock.calls.length
+
+        fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+        await vi.waitFor(() => expect(listar.mock.calls.length).toBe(antes + 3))
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      })
+
+      it('si dos personas lo tocaron a la vez (409) tampoco es un error: se vuelve a leer el tablero', async () => {
+        cambiarEstado.mockRejectedValueOnce(falla(409, 'El pedido cambió mientras tanto'))
+        await abrir()
+        const antes = listar.mock.calls.length
+
+        fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+
+        await vi.waitFor(() => expect(listar.mock.calls.length).toBe(antes + 3))
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      })
+
+      it('el aviso se va al intentar otra acción', async () => {
+        cambiarEstado.mockRejectedValueOnce(falla(500)).mockResolvedValueOnce({ ...EN_PREP, estado: 'listo' })
+        await abrir()
+        fireEvent.click(within(tarjeta('1')).getByRole('button', { name: 'En preparación' }))
+        expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+        fireEvent.click(within(tarjeta('2')).getByRole('button', { name: 'Listo' }))
+
+        await vi.waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+      })
+    })
+
     it('un pedido listo no se puede editar', async () => {
       await abrir()
 

@@ -13,6 +13,15 @@ describe('carritoStore', () => {
   beforeEach(() => {
     useCarritoStore.getState().vaciar()
     localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  // B-113: el carrito de un local no puede aparecer en la mesa siguiente ni en otro restaurante
+  it('se guarda en sessionStorage (muere con la pestaña) y no en localStorage', () => {
+    useCarritoStore.getState().agregar(BASE)
+
+    expect(JSON.parse(sessionStorage.getItem('menyu_carrito') ?? 'null').state.items).toHaveLength(1)
+    expect(localStorage.getItem('menyu_carrito')).toBeNull()
   })
 
   // ── agregar ───────────────────────────────────────────────────────────────
@@ -225,7 +234,7 @@ describe('carritoStore', () => {
       useCarritoStore.getState().agregar(BASE)
       useCarritoStore.getState().repreciar(MENU)
 
-      const guardado = JSON.parse(localStorage.getItem('menyu_carrito') ?? '{}') as { state: Record<string, unknown> }
+      const guardado = JSON.parse(sessionStorage.getItem('menyu_carrito') ?? '{}') as { state: Record<string, unknown> }
 
       expect(guardado.state).toHaveProperty('items')
       expect(guardado.state).not.toHaveProperty('avisoPrecios')

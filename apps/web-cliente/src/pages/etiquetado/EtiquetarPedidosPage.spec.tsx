@@ -111,6 +111,20 @@ describe('EtiquetarPedidosPage', () => {
       expect(screen.queryByRole('button', { name: /Armar mensaje/ })).not.toBeInTheDocument()
     })
 
+    // B-126: si el servidor rechaza el toque (por ejemplo, la mesa ya está pagando), el chip no cambia y no se decía nada
+    it('si el servidor rechaza una etiqueta, lo dice como alerta y la quita al volver a intentar', async () => {
+      etiquetar.mockRejectedValueOnce(new Error('La sesión está congelada: ya empezaron a pagar'))
+      abrir()
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Coty, Agua' })) })
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('La sesión está congelada: ya empezaron a pagar')
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Coty, Agua' })) })
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
     it('tocar un chip etiqueta, o desetiqueta si ya estaba; mientras tanto no hace nada', async () => {
       let terminar: () => void = () => {}
       etiquetar.mockReturnValueOnce(new Promise<void>((r) => { terminar = r }))

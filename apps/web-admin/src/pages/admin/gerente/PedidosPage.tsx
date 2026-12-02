@@ -286,6 +286,12 @@ function PedidoCard({
   )
 }
 
+/** El servidor dice que el pedido ya no está como se creía (400, 404 o 409 si dos personas lo tocaron a la vez): lo que se ve está viejo, no hubo un error. */
+function elPedidoYaCambio(e: unknown): boolean {
+  const status = (e as { status?: number } | null)?.status
+  return status === 400 || status === 404 || status === 409
+}
+
 /* ── PedidosPage ──────────────────────────────────────────────────────────── */
 export function PedidosPage() {
   const { selectedRestauranteId } = useContextStore()
@@ -365,6 +371,7 @@ export function PedidosPage() {
 
   const handleAvanzar = useCallback(async (id: string, nuevoEstado: EstadoPedido) => {
     setLoadingIds((prev) => new Set(prev).add(id))
+    setError(null)
     const prev = pedidos.find((p) => p.id === id)
     setPedidos((all) => all.map((p) => (p.id === id ? { ...p, estado: nuevoEstado } : p)))
     try {
@@ -375,25 +382,33 @@ export function PedidosPage() {
       } else {
         setPedidos((all) => all.map((p) => (p.id === id ? updated : p)))
       }
-    } catch {
+    } catch (e) {
       if (prev) setPedidos((all) => all.map((p) => (p.id === id ? prev : p)))
+      // Si el pedido ya había cambiado se vuelve a leer el tablero; si falló otra cosa, se dice (B-130)
+      if (elPedidoYaCambio(e)) void fetchAll()
+      else setError(`No se pudo pasar el pedido a «${ESTADO_LABEL[nuevoEstado] ?? nuevoEstado}». Probá de nuevo.`)
     } finally {
       setLoadingIds((prev) => { const n = new Set(prev); n.delete(id); return n })
     }
-  }, [pedidos])
+  }, [pedidos, fetchAll])
 
   const handleEntregar = useCallback(async (id: string) => {
     setLoadingIds((prev) => new Set(prev).add(id))
+    setError(null)
     const prevPedido = pedidos.find((p) => p.id === id)
     setPedidos((all) => all.filter((p) => p.id !== id))
     try {
       await api.pedidos.cambiarEstado(id, 'entregado')
-    } catch {
-      if (prevPedido) setPedidos((all) => [...all, prevPedido])
+    } catch (e) {
+      if (elPedidoYaCambio(e)) void fetchAll()
+      else {
+        if (prevPedido) setPedidos((all) => [...all, prevPedido])
+        setError('No se pudo marcar el pedido como entregado. Probá de nuevo.')
+      }
     } finally {
       setLoadingIds((prev) => { const n = new Set(prev); n.delete(id); return n })
     }
-  }, [pedidos])
+  }, [pedidos, fetchAll])
 
   const handleEditDone = useCallback((updated: PedidoAdmin) => {
     setEditingPedido(null)
@@ -447,7 +462,7 @@ export function PedidosPage() {
       </div>
 
       {error && (
-        <div style={{ background: C.redBg, color: C.red, borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13 }}>
+        <div role="alert" style={{ background: C.redBg, color: C.red, borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13 }}>
           {error}
         </div>
       )}

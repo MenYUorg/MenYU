@@ -56,17 +56,28 @@ export function CajaPage() {
   const restauranteActual = useRef(restauranteId)
   restauranteActual.current = restauranteId
 
-  const cargarTurno = useCallback(async () => {
+  // Lo que se está mostrando, para que "Actualizar" no desarme una pantalla que ya está a la vista (B-146)
+  const estadoActual = useRef<Estado>(estado)
+  estadoActual.current = estado
+  // Cuántas veces se actualizó con el turno a la vista: los movimientos vuelven a leer su lista sin desmontarse
+  const [lecturas, setLecturas] = useState(0)
+
+  // `silencioso`: con el turno (o su formulario) a la vista se vuelve a leer sin pasar a "cargando", que desmontaba todo y
+  // borraba lo que se estaba escribiendo en el cierre, en un movimiento o en la reasignación de mesas.
+  const cargarTurno = useCallback(async (silencioso = false) => {
     if (!restauranteId) return
     const lectura = ++ultimaLectura.current
-    setEstado({ tipo: 'cargando' })
+    const aLaVista = silencioso && estadoActual.current.tipo === 'listo'
+    if (!aLaVista) setEstado({ tipo: 'cargando' })
     try {
       const { turno } = await api.turnos.actual(restauranteId)
-      if (lectura === ultimaLectura.current) setEstado({ tipo: 'listo', turno })
+      if (lectura !== ultimaLectura.current) return
+      setEstado({ tipo: 'listo', turno })
+      if (aLaVista) setLecturas((n) => n + 1)
     } catch (e) {
-      if (lectura === ultimaLectura.current) {
-        setEstado({ tipo: 'error', mensaje: e instanceof Error && e.message ? e.message : 'No se pudo leer el turno' })
-      }
+      if (lectura !== ultimaLectura.current) return
+      if (aLaVista) setAviso('No se pudo actualizar el turno: lo que ves puede estar desactualizado.')
+      else setEstado({ tipo: 'error', mensaje: e instanceof Error && e.message ? e.message : 'No se pudo leer el turno' })
     }
   }, [restauranteId])
 
@@ -74,7 +85,7 @@ export function CajaPage() {
 
   function actualizar() {
     setAviso(null)
-    void cargarTurno()
+    void cargarTurno(true)
   }
 
   function mostrarTurno(turno: TurnoDeCaja) {
@@ -148,6 +159,7 @@ export function CajaPage() {
                 onReasignado={mostrarTurno}
                 onTurnoCambio={alCambiarElTurno}
                 onCerrado={alCerrar}
+                lecturas={lecturas}
               />
             )
             : (

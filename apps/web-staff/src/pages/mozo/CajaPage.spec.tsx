@@ -229,6 +229,28 @@ describe('CajaPage', () => {
       expect(turnosApi.actual).toHaveBeenCalledTimes(2)
     })
 
+    // B-146: "Actualizar" desmontaba la pantalla (pasaba a "cargando") y se perdía lo que se estaba escribiendo
+    it('"Actualizar" con la pantalla ya a la vista no la desarma: lo que se escribió se conserva', async () => {
+      await abrirFormulario()
+      fireEvent.change(screen.getByLabelText('Observaciones (opcional)'), { target: { value: 'Turno noche' } })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }))
+
+      await vi.waitFor(() => expect(turnosApi.actual).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('status', { name: /Cargando el turno/ })).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Observaciones (opcional)')).toHaveValue('Turno noche')
+    })
+
+    it('si "Actualizar" falla con la pantalla a la vista, la deja y avisa que puede estar desactualizada', async () => {
+      await abrirFormulario()
+      turnosApi.actual.mockRejectedValueOnce(new ApiError('Sin conexión con el servidor', 500))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo actualizar el turno')
+      expect(screen.getByRole('button', { name: 'Abrir turno' })).toBeInTheDocument()
+    })
+
     it('una lectura vieja que llega tarde no pisa a la más nueva', async () => {
       const vieja = pendiente<{ turno: TurnoDeCaja | null }>()
       turnosApi.actual.mockReturnValueOnce(vieja.promesa).mockResolvedValueOnce({ turno: TURNO })
@@ -833,12 +855,12 @@ describe('CajaPage', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }))
 
-      // La sección de movimientos se desmonta mientras se lee el turno, y al volver lee la lista de nuevo.
-      expect(screen.getByText('Cargando el turno…')).toBeInTheDocument()
-      expect(screen.queryByRole('heading', { name: 'Movimientos de caja' })).not.toBeInTheDocument()
+      // La pantalla no se desarma (B-146): la sección de movimientos sigue a la vista y vuelve a leer su lista.
+      expect(screen.queryByText('Cargando el turno…')).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Movimientos de caja' })).toBeInTheDocument()
+      await vi.waitFor(() => expect(turnosApi.actual).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(turnosApi.detalle).toHaveBeenCalledTimes(2))
       expect(await screen.findByText('Todavía no hay movimientos en este turno.')).toBeInTheDocument()
-      expect(turnosApi.actual).toHaveBeenCalledTimes(2)
-      expect(turnosApi.detalle).toHaveBeenCalledTimes(2)
     })
 
     it('un 409 "El turno está cerrado" al registrar lo avisa y vuelve a leer el turno', async () => {

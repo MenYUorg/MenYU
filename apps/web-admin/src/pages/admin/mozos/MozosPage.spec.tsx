@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { PersonalDelRestaurante } from '@menyu/types'
 import { api, ApiError } from '../../../services/api'
 import { perfilDePrueba, reiniciarSesionDePrueba, sesionDePrueba } from '../../../test/authClient'
@@ -264,6 +264,57 @@ describe('MozosPage (Personal)', () => {
 
       expect(screen.getByText('Completá el email y el nombre')).toBeInTheDocument()
       expect(invitacionesApi.crear).not.toHaveBeenCalled()
+    })
+
+    // B-148
+    it('el email y el nombre se mandan sin espacios de más', async () => {
+      invitacionesApi.crear.mockResolvedValue({ usuarioId: 'u-sol', membresiaId: 'mem-sol', invitacionEnviada: true })
+      const modal = await abrirModal()
+
+      escribir(campo('Email', modal), '  sol@menyu.com ')
+      escribir(campo('Nombre', modal), ' Sol  ')
+      fireEvent.click(boton('Enviar invitación'))
+
+      await vi.waitFor(() => expect(invitacionesApi.crear).toHaveBeenCalledWith({
+        email: 'sol@menyu.com', nombre: 'Sol', rol: 'MOZO', restauranteId: 'rest-1',
+      }))
+      expect(await screen.findByRole('status')).toHaveTextContent('Invitación enviada a sol@menyu.com')
+    })
+
+    it.each(['sol', 'sol@', 'sol@menyu', 'sol @menyu.com', '@menyu.com'])('un email como "%s" no se manda: se pide uno válido', async (email) => {
+      const modal = await abrirModal()
+
+      escribir(campo('Email', modal), email)
+      escribir(campo('Nombre', modal), 'Sol')
+      fireEvent.click(boton('Enviar invitación'))
+
+      expect(screen.getByText(/Ingresá un email válido/)).toBeInTheDocument()
+      expect(invitacionesApi.crear).not.toHaveBeenCalled()
+      expect(screen.getByText('Invitar a alguien')).toBeInTheDocument()
+    })
+
+    it('mientras se envía el modal no se cierra (ni con el fondo, ni con la X, ni con Cancelar) y un error se ve', async () => {
+      let rechazar: (e: Error) => void = () => {}
+      invitacionesApi.crear.mockReturnValue(new Promise((_, no) => { rechazar = no }))
+      const modal = await abrirModal()
+      escribir(campo('Email', modal), 'sol@menyu.com')
+      escribir(campo('Nombre', modal), 'Sol')
+      fireEvent.click(boton('Enviar invitación'))
+      expect(await screen.findByText('Enviando...')).toBeInTheDocument()
+
+      fireEvent.click(modal.parentElement as HTMLElement) // el fondo
+      expect(screen.getByText('Invitar a alguien')).toBeInTheDocument()
+      expect(within(modal).getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+      const equis = within(modal).getAllByRole('button')[0]
+      expect(equis).toBeDisabled()
+      fireEvent.click(equis)
+      expect(screen.getByText('Invitar a alguien')).toBeInTheDocument()
+
+      await act(async () => { rechazar(new Error('red')) })
+
+      expect(await screen.findByText('No se pudo invitar')).toBeInTheDocument()
+      fireEvent.click(within(modal).getByRole('button', { name: 'Cancelar' }))
+      expect(screen.queryByText('Invitar a alguien')).not.toBeInTheDocument()
     })
 
     it('invita al restaurante elegido y avisa que salió el mail', async () => {

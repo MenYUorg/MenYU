@@ -108,6 +108,9 @@ interface ShellProps {
   cargando?: boolean
   /** Al cambiar, la pantalla se monta de nuevo: así no quedan datos (ni respuestas atrasadas) de lo anterior. */
   claveDeContenido?: string
+  /** No se pudo cargar lo que la pantalla necesita para dibujarse: en su lugar va este aviso, con "Reintentar" (B-123). */
+  errorDeCarga?: string | null
+  onReintentar?: () => void
 }
 
 /**
@@ -115,7 +118,7 @@ interface ShellProps {
  * Lo comparten el panel de OWNER y GERENTE (`AdminLayout`) y la consola de ROOT (`RootLayout`): cada uno decide qué menú,
  * qué título y qué bloque de contexto muestra; acá no hay nada que dependa del rol.
  */
-export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarSesion, cargando = false, claveDeContenido }: ShellProps) {
+export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarSesion, cargando = false, claveDeContenido, errorDeCarga, onReintentar }: ShellProps) {
   const location = useLocation()
 
   const isDesktop = useMediaQuery('(min-width: 768px)')
@@ -483,6 +486,19 @@ export function Shell({ secciones, titulo, subtitulo, contexto, email, onCerrarS
             <p role="status" style={{ padding: 24, textAlign: 'center', color: '#6b7280', fontFamily: 'Inter, sans-serif', fontSize: 14 }}>
               Cargando…
             </p>
+          ) : errorDeCarga ? (
+            <div role="alert" style={{ padding: 24, textAlign: 'center', fontFamily: 'Inter, sans-serif' }}>
+              <p style={{ margin: '0 0 12px', fontSize: 14, color: '#b91c1c' }}>{errorDeCarga}</p>
+              {onReintentar && (
+                <button
+                  type="button"
+                  onClick={onReintentar}
+                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #e5e7eb', background: 'white', color: '#1e2a4a', fontFamily: 'Montserrat, sans-serif', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
+                >
+                  Reintentar
+                </button>
+              )}
+            </div>
           ) : (
             <Outlet key={claveDeContenido} />
           )}

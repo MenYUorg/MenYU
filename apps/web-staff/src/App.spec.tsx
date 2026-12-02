@@ -29,7 +29,7 @@ vi.mock('./pages/mozo/CajaPage', () => ({ CajaPage: () => 'Pantalla de caja' }))
 vi.mock('./pages/mozo/TomaPedidosPage', () => ({ TomaPedidosPage: () => 'Pantalla de toma de pedidos' }))
 vi.mock('./pages/mozo/PedidosPage', () => ({ PedidosPage: () => 'Pantalla de pedidos' }))
 vi.mock('./pages/mozo/HistorialPage', () => ({ HistorialPage: () => 'Pantalla de historial' }))
-vi.mock('./components/MozoNotifications', () => ({ MozoNotifications: () => null }))
+vi.mock('./components/MozoNotifications', () => ({ MozoNotifications: () => <span>avisos de llamados y pedidos</span> }))
 // El selector tiene su propio spec: acá importa si se llega a él, no qué muestra.
 vi.mock('./pages/selector/SelectorPage', () => ({ SelectorPage: () => 'Pantalla del selector' }))
 vi.mock('./services/socket', () => ({ cerrarSesion: vi.fn(), disconnect: vi.fn() }))
@@ -92,6 +92,33 @@ describe('a dónde entra cada rol', () => {
 
     expect(await screen.findByText('Panel del mozo')).toBeInTheDocument()
     expect(useContextoStore.getState().restauranteId).toBe('rest-2')
+  })
+})
+
+// B-128: Pagos y Caja estaban fuera de la capa que muestra los avisos: el mozo cobraba y no se enteraba de un llamado
+describe('los avisos de llamados y pedidos', () => {
+  it.each([
+    ['/mozo', 'el panel'],
+    ['/mozo/mesas', 'mesas'],
+    ['/mozo/pagos', 'los cobros'],
+  ])('están en %s (%s)', async (ruta) => {
+    abrir(ruta, perfilDeMozo())
+
+    expect(await screen.findByText('avisos de llamados y pedidos')).toBeInTheDocument()
+  })
+
+  it('están también en la caja', async () => {
+    abrir('/mozo/caja', perfilDeJefeSalon())
+
+    expect(await screen.findByText('Pantalla de caja')).toBeInTheDocument()
+    expect(screen.getByText('avisos de llamados y pedidos')).toBeInTheDocument()
+  })
+
+  it('no están en la cocina', async () => {
+    abrir('/cocina', perfilDeCocina())
+
+    expect(await screen.findByText('Pantalla de cocina')).toBeInTheDocument()
+    expect(screen.queryByText('avisos de llamados y pedidos')).not.toBeInTheDocument()
   })
 })
 

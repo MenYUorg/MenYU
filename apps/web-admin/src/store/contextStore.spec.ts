@@ -59,7 +59,9 @@ describe('contextStore', () => {
       selectedMarcaId: null,
       selectedRestauranteId: null,
       perfil: null,
+      preferencia: undefined,
       cargado: false,
+      errorDeCarga: null,
     })
     vi.clearAllMocks()
   })
@@ -91,6 +93,80 @@ describe('contextStore', () => {
       await useContextStore.getState().loadContext(GERENTE)
 
       expect(useContextStore.getState().cargado).toBe(true)
+    })
+
+    // B-123: antes el error se tragaba y las pantallas decían "Sin restaurante" y "No hay platos"
+    it('si la API falla, queda el motivo para mostrarlo; si carga bien, no hay error', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockRejectedValueOnce(new Error('sin conexión')).mockResolvedValueOnce([RESTAURANTE_A])
+
+      await useContextStore.getState().loadContext(GERENTE)
+      expect(useContextStore.getState().errorDeCarga).toMatch(/No pudimos cargar tus restaurantes/)
+
+      await useContextStore.getState().reintentarContexto()
+      expect(useContextStore.getState()).toMatchObject({ errorDeCarga: null, cargado: true, selectedRestauranteId: 'rest-1' })
+    })
+
+    it('el reintento vuelve a usar el restaurante que eligió la persona en web-auth', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockRejectedValueOnce(new Error('sin conexión')).mockResolvedValueOnce([RESTAURANTE_A, RESTAURANTE_B])
+      await useContextStore.getState().loadContext(GERENTE, { restauranteId: 'rest-2' })
+
+      await useContextStore.getState().reintentarContexto()
+
+      expect(useContextStore.getState().selectedRestauranteId).toBe('rest-2')
+    })
+
+    it('un 403 no habla de la conexión: la cuenta no tiene acceso', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403 }))
+
+      await useContextStore.getState().loadContext(GERENTE)
+
+      expect(useContextStore.getState().errorDeCarga).toMatch(/no tiene acceso/)
+      expect(useContextStore.getState().errorDeCarga).not.toMatch(/conexión/)
+    })
+
+    it('un 401 no es un error a la vista: services/api ya renueva la sesión o vuelve a web-auth', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockRejectedValue(Object.assign(new Error('Sesión vencida'), { status: 401 }))
+
+      await useContextStore.getState().loadContext(GERENTE)
+
+      expect(useContextStore.getState().errorDeCarga).toBeNull()
+    })
+
+    it('reintentar pasa por "cargando" para que las pantallas no se vean vacías mientras tanto', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockRejectedValueOnce(new Error('sin conexión'))
+      await useContextStore.getState().loadContext(GERENTE)
+      let resolver: (r: typeof RESTAURANTE_A[]) => void = () => {}
+      api.restaurantes.mockReturnValueOnce(new Promise((r) => { resolver = r }))
+
+      const reintento = useContextStore.getState().reintentarContexto()
+
+      expect(useContextStore.getState()).toMatchObject({ cargado: false, errorDeCarga: null })
+      resolver([RESTAURANTE_A])
+      await reintento
+      expect(useContextStore.getState().cargado).toBe(true)
+    })
+
+    it('una recarga que falla cuando ya había contexto deja lo que había, sin error a la vista', async () => {
+      const api = await apiFalsa()
+      api.restaurantes.mockResolvedValueOnce([RESTAURANTE_A]).mockRejectedValueOnce(new Error('sin conexión'))
+      await useContextStore.getState().loadContext(GERENTE)
+
+      await useContextStore.getState().refreshContext()
+
+      expect(useContextStore.getState()).toMatchObject({ errorDeCarga: null, restaurantes: [RESTAURANTE_A] })
+    })
+
+    it('reintentar sin una carga previa no pide nada', async () => {
+      const api = await apiFalsa()
+
+      await useContextStore.getState().reintentarContexto()
+
+      expect(api.restaurantes).not.toHaveBeenCalled()
     })
   })
 

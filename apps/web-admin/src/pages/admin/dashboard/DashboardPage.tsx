@@ -172,7 +172,7 @@ export function DashboardPage() {
               gap:          12,
             }}
           >
-            <div>
+            <div style={{ minWidth: 0 }}>
               <p style={{
                 fontFamily:    'Inter, sans-serif',
                 fontSize:      11,
@@ -191,16 +191,17 @@ export function DashboardPage() {
                 color:      '#2D3561',
                 margin:     0,
                 lineHeight: 1,
+                overflowWrap: 'anywhere',
               }}>
                 {kpi.value}
               </p>
             </div>
-            <div style={{
+            {/* Decorativo: en el celular no hay lugar y pisaba el número (B-134) */}
+            <div className="hidden sm:flex" aria-hidden="true" style={{
               width:          36,
               height:         36,
               borderRadius:   8,
               background:     kpi.iconBg,
-              display:        'flex',
               alignItems:     'center',
               justifyContent: 'center',
               flexShrink:     0,
@@ -296,7 +297,7 @@ export function DashboardPage() {
       </div>
 
       {/* ── Fila inferior ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16, marginTop: 16 }}>
+      <div className="grid grid-cols-1 lg:grid-cols-[1.4fr_1fr]" style={{ gap: 16, marginTop: 16 }}>
 
         {/* Ventas por hora */}
         <div style={{

@@ -2,6 +2,7 @@ import type { MenuPublico } from '@menyu/types'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from '../../services/api'
+import { ErrorDeRed } from '../../services/errorDeRed'
 import { useCarritoStore } from '../../store/carritoStore'
 import { usePublicMenuStore } from '../../store/publicMenuStore'
 import { useSessionStore } from '../../store/sessionStore'
@@ -58,6 +59,37 @@ describe('CarritoPage', () => {
     renderCarrito()
 
     await waitFor(() => expect(publico).toHaveBeenCalledWith('rest-1'))
+  })
+
+  // B-141: al volver a la carta con "Seguir pidiendo" aparecía un spinner de pantalla completa
+  it('con la carta ya cargada, la vuelve a pedir en silencio: la carta no pasa a "cargando"', async () => {
+    const menu = menuCon(crearPlato())
+    usePublicMenuStore.setState({ menu, loading: false, error: null })
+    publico.mockResolvedValue(menu)
+    agregarMilanesaAlCarrito(1000)
+    const vistos: boolean[] = []
+    const dejarDeMirar = usePublicMenuStore.subscribe((s) => vistos.push(s.loading))
+
+    renderCarrito()
+    await waitFor(() => expect(publico).toHaveBeenCalledWith('rest-1'))
+    await act(async () => { await Promise.resolve() })
+    dejarDeMirar()
+
+    expect(vistos).not.toContain(true)
+    expect(usePublicMenuStore.getState().menu).toBe(menu)
+  })
+
+  // Revisión de la tanda 6: con la carta de otro local cargada, el carrito quedaba con los precios sin corregir
+  it('si se estaba mirando la carta de otro restaurante, pide la de la mesa y corrige los precios', async () => {
+    usePublicMenuStore.setState({ menu: crearMenu({ restaurante: { id: 'rest-2' } }), loading: false, error: null })
+    publico.mockResolvedValue(menuCon(crearPlatoEnDescuento({ precioBase: 1000, precioDescuento: 800 })))
+    agregarMilanesaAlCarrito(1000)
+
+    renderCarrito()
+
+    await waitFor(() => expect(publico).toHaveBeenCalledWith('rest-1'))
+    await waitFor(() => expect(useCarritoStore.getState().items[0].precioUnitario).toBe(800))
+    expect(usePublicMenuStore.getState().menu?.restaurante.id).toBe('rest-1')
   })
 
   it('sin restaurante en la sesión no pide el menú', () => {
@@ -437,6 +469,21 @@ describe('CarritoPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Confirmar pedido' }))
 
         expect(await screen.findByRole('alert')).toHaveTextContent('La cocina no está recibiendo pedidos')
+      })
+
+      // B-112: si la respuesta se pierde no se sabe si el pedido llegó: la persona tiene que mirar antes de reenviar
+      it('si se corta la conexión, avisa que no sabe si el pedido llegó y manda a mirar "Mis pedidos"', async () => {
+        vi.mocked(api.orders.create).mockRejectedValue(new ErrorDeRed())
+        agregarMilanesaAlCarrito(1000)
+        renderCarrito()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Confirmar pedido' }))
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          'No pudimos confirmar si tu pedido llegó. Mirá en "Mis pedidos" antes de volver a enviarlo.',
+        )
+        // el carrito queda como estaba, para poder reenviarlo si de verdad no llegó
+        expect(screen.getByRole('button', { name: 'Confirmar pedido' })).toBeEnabled()
       })
 
       it('sin sesión de mesa lo dice también como alerta y no llama al servidor', () => {

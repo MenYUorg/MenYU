@@ -233,6 +233,128 @@ describe('TomaPedidosPage (mozo)', () => {
     })
   })
 
+  // B-143: un plato con descuento y sin categoría aparece en la carta del comensal (en "Descuentos") pero el mozo no lo veía
+  describe('descuentos', () => {
+    const cerveza = plato({ id: 'cerv', nombre: 'Cerveza Artesanal', precioBase: 2600, precioDescuento: 1950, porcentajeDescuento: 25, precioVigente: 1950, ingredientes: [] })
+    const MENU_CON_DESCUENTOS: MenuResponse = { ...MENU, descuentos: [cerveza] }
+
+    it('un plato con descuento sin categoría se ofrece en una sección "Descuentos"', async () => {
+      await abrirMenuDeLaMesa(MENU_CON_DESCUENTOS)
+
+      expect(screen.getByRole('button', { name: 'Agregar Cerveza Artesanal' })).toBeInTheDocument()
+      expect(screen.getByText('Descuentos')).toBeInTheDocument()
+    })
+
+    it('el chip "DESCUENTOS" deja solo esa sección', async () => {
+      await abrirMenuDeLaMesa(MENU_CON_DESCUENTOS)
+
+      fireEvent.click(screen.getByRole('button', { name: 'DESCUENTOS' }))
+
+      expect(screen.getByRole('button', { name: 'Agregar Cerveza Artesanal' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Agregar Milanesa' })).not.toBeInTheDocument()
+    })
+
+    it('sin descuentos (o con una API vieja que no los manda) no hay chip ni sección', async () => {
+      await abrirMenuDeLaMesa()
+
+      expect(screen.queryByRole('button', { name: 'DESCUENTOS' })).not.toBeInTheDocument()
+      expect(screen.queryByText('Descuentos')).not.toBeInTheDocument()
+    })
+
+    it('un plato agregado desde ahí se puede editar en la comanda (antes el toque no hacía nada)', async () => {
+      await abrirMenuDeLaMesa(MENU_CON_DESCUENTOS)
+      fireEvent.click(screen.getByRole('button', { name: 'Agregar Cerveza Artesanal' }))
+      fireEvent.click(botonAgregarALaComanda())
+      expect(await screen.findByText('Comanda · Mesa 5')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByText('Cerveza Artesanal'))
+
+      expect(await screen.findByText('Mesa 5 · Nueva comanda')).toBeInTheDocument()
+    })
+  })
+
+  // B-144: sin reintento, sin avisar que se pierde el pedido
+  describe('el menú que no carga y la salida con platos en la comanda', () => {
+    it('si el menú no carga lo dice y "Reintentar" lo vuelve a pedir', async () => {
+      vi.mocked(api.mesas.getAll).mockResolvedValue([])
+      vi.mocked(api.sesiones.abrir).mockResolvedValue({ sesionId: 'sesion-1', mesaId: 'mesa-1', restauranteId: 'rest-1', codigoSesion: '042', numeroMesa: '5', esNueva: true })
+      vi.mocked(api.menu.getByRestaurante).mockRejectedValueOnce(new Error('caído'))
+      render(
+        <MemoryRouter initialEntries={['/mozo/tomar-pedido?mesaId=mesa-1']}>
+          <TomaPedidosPage />
+        </MemoryRouter>,
+      )
+
+      expect(await screen.findByText('No pudimos cargar el menú.')).toBeInTheDocument()
+      expect(screen.queryByText('Sin ítems encontrados.')).not.toBeInTheDocument()
+
+      vi.mocked(api.menu.getByRestaurante).mockResolvedValue(MENU)
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+      expect(await screen.findAllByRole('button', { name: 'Agregar Milanesa' })).not.toHaveLength(0)
+    })
+
+    const atrasDelEncabezado = () => fireEvent.click(document.querySelector('.lucide-chevron-left')!.closest('button')!)
+
+    async function conUnPlatoEnLaComanda() {
+      await abrirMenuDeLaMesa()
+      abrirPlato('Milanesa')
+      fireEvent.click(botonAgregarALaComanda())
+      await screen.findByText('Comanda · Mesa 5')
+      atrasDelEncabezado() // de la comanda al menú
+      await screen.findByText('Mesa 5 · Nueva comanda')
+    }
+
+    // La confirmación es un diálogo de la app (con el estilo de las demás), no el `window.confirm` del navegador
+    const dialogo = () => screen.queryByRole('alertdialog', { name: '¿Salir de la comanda?' })
+
+    it('con platos en la comanda, salir del menú pregunta; si se arrepiente, se queda con la comanda', async () => {
+      await conUnPlatoEnLaComanda()
+      const confirmarDelNavegador = vi.spyOn(window, 'confirm')
+
+      atrasDelEncabezado()
+
+      expect(dialogo()).toHaveAccessibleDescription(/se pierden los platos que cargaste/)
+      expect(confirmarDelNavegador).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Seguir pidiendo' }))
+      expect(dialogo()).not.toBeInTheDocument()
+      expect(screen.getByText('Mesa 5 · Nueva comanda')).toBeInTheDocument()
+      // La comanda sigue con su plato: volver a salir vuelve a preguntar
+      atrasDelEncabezado()
+      expect(dialogo()).toBeInTheDocument()
+      confirmarDelNavegador.mockRestore()
+    })
+
+    it('con platos en la comanda, si se confirma, sale y vacía la comanda', async () => {
+      await conUnPlatoEnLaComanda()
+
+      atrasDelEncabezado()
+      fireEvent.click(screen.getByRole('button', { name: 'Sí, salir' }))
+
+      expect(dialogo()).not.toBeInTheDocument()
+      expect(screen.queryByText('Mesa 5 · Nueva comanda')).not.toBeInTheDocument()
+    })
+
+    it('Escape también se arrepiente', async () => {
+      await conUnPlatoEnLaComanda()
+      atrasDelEncabezado()
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+
+      expect(dialogo()).not.toBeInTheDocument()
+      expect(screen.getByText('Mesa 5 · Nueva comanda')).toBeInTheDocument()
+    })
+
+    it('sin platos en la comanda sale directo, sin preguntar', async () => {
+      await abrirMenuDeLaMesa()
+
+      atrasDelEncabezado()
+
+      expect(dialogo()).not.toBeInTheDocument()
+      expect(screen.queryByText('Mesa 5 · Nueva comanda')).not.toBeInTheDocument()
+    })
+  })
+
   describe('comanda', () => {
     it('la línea y el total usan el precio con descuento más los extras', async () => {
       await abrirMenuDeLaMesa()

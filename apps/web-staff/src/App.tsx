@@ -32,6 +32,16 @@ function MozoLayout() {
   )
 }
 
+/** Los avisos de llamados y pedidos listos, también en las pantallas que no están dentro de `MozoLayout` (B-128). */
+function ConAvisos({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <MozoNotifications />
+      {children}
+    </>
+  )
+}
+
 function Loader() {
   return (
     <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: '#f9fafb' }}>
@@ -133,8 +143,8 @@ export function App() {
               <Route path="/" element={<StaffRedirect />} />
               <Route path="/selector" element={<SelectorPage />} />
               <Route path="/cocina" element={<SoloCocina><CocinaPage /></SoloCocina>} />
-              <Route path="/mozo/pagos" element={<SoloMozo><PagosMozo /></SoloMozo>} />
-              <Route path="/mozo/caja" element={<SoloCaja><CajaPage /></SoloCaja>} />
+              <Route path="/mozo/pagos" element={<SoloMozo><ConAvisos><PagosMozo /></ConAvisos></SoloMozo>} />
+              <Route path="/mozo/caja" element={<SoloCaja><ConAvisos><CajaPage /></ConAvisos></SoloCaja>} />
 
               {/* Rutas del mozo — MozoLayout monta MozoNotifications una sola vez */}
               <Route element={<SoloMozo><MozoLayout /></SoloMozo>}>

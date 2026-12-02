@@ -52,7 +52,11 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
     try {
       const result = await api.sessions.open(params)
       // El comensal guardado es de una mesa en particular: en otra sesión el servidor no lo reconoce (B-53)
-      if (result.sesionId !== get().sesionId) useComensalStore.getState().reset()
+      // Y los platos sin enviar son de la mesa donde se agregaron: en otra sesión no valen (B-113)
+      if (result.sesionId !== get().sesionId) {
+        useComensalStore.getState().reset()
+        useCarritoStore.getState().vaciar()
+      }
       sessionStorage.setItem(SESION_KEY, result.sesionId)
       sessionStorage.setItem(MESA_KEY, result.mesaId)
       sessionStorage.setItem(JWT_KEY, result.jwt)

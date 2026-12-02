@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./historial": "./src/historial/index.ts",
     "./editar-pedido": "./src/editar-pedido/index.ts",
+    "./confirmar": "./src/confirmar/index.ts",
     "./socket": "./src/socket/index.ts",
     "./pedidos": "./src/pedidos/index.ts",
     "./caja": "./src/caja/index.ts",
