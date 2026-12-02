@@ -243,6 +243,7 @@ describe('PaymentsService', () => {
       mockMpOAuth.getAccessTokenDecrypted.mockResolvedValue('token')
       mockMpProvider.createPreference.mockResolvedValue({ id: 'pref-1', initPoint: 'https://mp.test/init' })
       mockDivision.calcularTotalSesion.mockResolvedValue(1000)
+      tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'activa' })
       tx.pago.findMany.mockResolvedValue([])
       tx.pago.updateMany.mockResolvedValue({ count: 0 })
       tx.pago.create.mockResolvedValue({ id: 'pago-nuevo' })
@@ -321,6 +322,18 @@ describe('PaymentsService', () => {
 
       expect(mockMpOAuth.getAccessTokenDecrypted).not.toHaveBeenCalled()
       expect(mockPrisma.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('sesión cerrada → 400, sin cancelar pendientes, sin crear pago y sin llamar a MP', async () => {
+      tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
+
+      const intento = service.crearPreferenciaMercadoPago('sesion-1')
+
+      await expect(intento).rejects.toThrow(BadRequestException)
+      await expect(intento).rejects.toThrow('La sesión ya fue cerrada')
+      expect(tx.pago.updateMany).not.toHaveBeenCalled()
+      expect(tx.pago.create).not.toHaveBeenCalled()
+      expect(mockMpProvider.createPreference).not.toHaveBeenCalled()
     })
 
     it('sesión ya pagada → rechaza antes de cancelar nada', async () => {

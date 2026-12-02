@@ -370,6 +370,10 @@ export class PaymentsService {
     const { pago, monto } = await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        // Una mesa ya cerrada no se cobra. Va adentro de la transacción: un cierre en paralelo choca (P2034) y el
+        // reintento ya la ve cerrada.
+        const sesion = await tx.sesionMesa.findUnique({ where: { id: sesionId }, select: { estado: true } })
+        if (sesion?.estado !== 'activa') throw new BadRequestException('La sesión ya fue cerrada')
         const { saldo: monto } = await this.saldoPendienteSesion(sesionId, tx)
         // Sin turno abierto no se cobra (#358): ni se cancelan los pendientes ni se crea el pago. La caja no se guarda
         // acá: el pago va a la caja que esté abierta cuando MP lo apruebe (el webhook).
