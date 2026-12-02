@@ -365,4 +365,29 @@ describe('Webhook de Mercado Pago (e2e)', () => {
     expect((await mesa(m.id)).estado).toBe('libre')
     expect(emit).toHaveBeenCalledTimes(1)
   })
+
+  it('9) dos preferencias en la misma sesión y se paga la primera (B-17): queda aprobada, la sesión cerrada y la segunda cancelada', async () => {
+    const m = await crearMesa()
+    const sesionActiva = await crearSesion(m.id, 1000)
+    mp.createPreference.mockResolvedValue({ id: 'pref-e2e', initPoint: 'https://mp.test/init' })
+    await payments.crearPreferenciaMercadoPago(sesionActiva.id)
+    await payments.crearPreferenciaMercadoPago(sesionActiva.id) // cancela la primera
+    const [primera, segunda] = await prisma.pago.findMany({ where: { sesionId: sesionActiva.id }, orderBy: { createdAt: 'asc' } })
+    expect([primera.estado, segunda.estado]).toEqual([ESTADO_PAGO_CANCELADO, ESTADO_PAGO_PENDIENTE])
+    const orden = mpInforma(primera.id, 'APROBADO')
+
+    const res = await notificar(A.restauranteId, primera.id)
+
+    expect([res.status, res.text]).toEqual([200, 'OK'])
+    expect(await pago(primera.id)).toMatchObject({
+      estado: ESTADO_PAGO_APROBADO,
+      referenciaExterna: orden,
+      turnoCajaId: aperturaDeA,
+      requiereRevision: false,
+      motivoRevision: null,
+    })
+    expect((await pago(segunda.id)).estado).toBe(ESTADO_PAGO_CANCELADO)
+    expect((await sesion(sesionActiva.id)).estado).toBe('cerrada')
+    expect((await mesa(m.id)).estado).toBe('libre')
+  })
 })

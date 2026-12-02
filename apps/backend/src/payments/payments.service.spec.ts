@@ -849,8 +849,9 @@ describe('PaymentsService', () => {
       expect(mensaje).toContain('sesionId=sesion-1, pagoId=pago-1, restauranteId=rest-1, merchantOrderId=mo-123')
     })
 
-    it('aprobado sobre cancelado → no revive, lo marca y deja warning de devolución manual', async () => {
+    it('aprobado sobre cancelado con la mesa ya cerrada → no revive, lo marca y deja warning de devolución manual', async () => {
       pagoEnBase('cancelado')
+      tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
 
       await webhook('APROBADO')
 
@@ -895,8 +896,81 @@ describe('PaymentsService', () => {
       expect(warnSpy).not.toHaveBeenCalled()
     })
 
+    describe('B-17: MP aprobado sobre un pago cancelado con la mesa todavía abierta', () => {
+      it('dos preferencias en la misma sesión y se paga la primera: la revive, cierra la sesión y cancela la segunda', async () => {
+        pagoEnBase('cancelado') // la primera, cancelada al crear la segunda
+        mockDivision.calcularTotalSesion.mockResolvedValue(1000)
+        tx.pago.findMany.mockResolvedValue([{ monto: 1000 }])
+        mockPrisma.sesionMesa.findUnique.mockResolvedValue({ mesa: { id: 'mesa-1', numero: '5' } })
+
+        await webhook('APROBADO')
+
+        expect(tx.pago.update).toHaveBeenCalledWith({
+          where: { id: PAGO_ID },
+          data: expect.objectContaining({ estado: ESTADO_PAGO_APROBADO, referenciaExterna: 'mo-123', turnoCajaId: 'apertura-1' }),
+        })
+        expect(marcas()).toEqual([])
+        expect(tx.sesionMesa.updateMany).toHaveBeenCalledWith({
+          where: { id: 'sesion-1', estado: 'activa' },
+          data: { estado: 'cerrada', cerradaEn: expect.any(Date) },
+        })
+        // el helper cancela lo que siga pendiente: la segunda preferencia
+        expect(tx.pago.updateMany).toHaveBeenCalledWith({
+          where: { sesionId: 'sesion-1', estado: ESTADO_PAGO_PENDIENTE },
+          data: { estado: ESTADO_PAGO_CANCELADO },
+        })
+        expect(mockGateway.emitSesionCobrada).toHaveBeenCalledTimes(1)
+      })
+
+      it('cancelado + mesa cerrada + MP aprobado: igual que antes, sigue cancelado y marcado "aprobado-sobre-cancelado"', async () => {
+        pagoEnBase('cancelado')
+        tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
+
+        await webhook('APROBADO')
+
+        expect(tx.pago.update).toHaveBeenCalledTimes(1)
+        expect(tx.pago.update).toHaveBeenCalledWith({
+          where: { id: PAGO_ID },
+          data: { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_SOBRE_CANCELADO, referenciaExterna: 'mo-123' },
+        })
+        expect(tx.sesionMesa.updateMany).not.toHaveBeenCalled()
+        expect(mockGateway.emitSesionCobrada).not.toHaveBeenCalled()
+      })
+
+      it('cancelado y ya marcado por una notificación anterior, con la mesa abierta: no se revive', async () => {
+        pagoEnBase('cancelado', 'mercadopago', 'cancelado', { requiereRevision: true, referenciaExterna: 'mo-viejo' })
+
+        await webhook('APROBADO')
+
+        expect(tx.pago.update.mock.calls.map(([arg]) => arg.data)).not.toContainEqual(
+          expect.objectContaining({ estado: ESTADO_PAGO_APROBADO }),
+        )
+        expect(tx.sesionMesa.updateMany).not.toHaveBeenCalled()
+        expect(tx.turnoCaja.findFirst).not.toHaveBeenCalled()
+        expect(mockGateway.emitSesionCobrada).not.toHaveBeenCalled()
+      })
+
+      it('revivido que cobra de más: aprobado, marcado "aprobado-de-mas" y sesión cerrada', async () => {
+        pagoEnBase('cancelado')
+        mockDivision.calcularTotalSesion.mockResolvedValue(1000)
+        tx.pago.findMany.mockResolvedValue([{ monto: 1200 }])
+        mockPrisma.sesionMesa.findUnique.mockResolvedValue({ mesa: { id: 'mesa-1', numero: '5' } })
+
+        await webhook('APROBADO')
+
+        const updates = tx.pago.update.mock.calls.map(([arg]) => arg)
+        expect(updates).toEqual([
+          { where: { id: PAGO_ID }, data: expect.objectContaining({ estado: ESTADO_PAGO_APROBADO }) },
+          { where: { id: PAGO_ID }, data: { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_DE_MAS } },
+        ])
+        expect(tx.sesionMesa.updateMany).toHaveBeenCalled()
+        expect(mockGateway.emitSesionCobrada).toHaveBeenCalledTimes(1)
+      })
+    })
+
     it('carrera: la lectura de afuera ve pendiente pero adentro de la tx ya está cancelado → no revive, solo lo marca', async () => {
       pagoEnBase('pendiente', 'mercadopago', 'cancelado') // el mozo cobró la mesa en el medio
+      tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
 
       await webhook('APROBADO')
 
@@ -913,6 +987,7 @@ describe('PaymentsService', () => {
         it('con referenciaExterna vacía: marca y guarda la orden de MP en el mismo update, sin cambiar el estado', async () => {
           // Arrange
           pagoEnBase('cancelado', 'mercadopago', 'cancelado', { referenciaExterna: null })
+          tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
 
           // Act
           await webhook('APROBADO')
@@ -929,6 +1004,7 @@ describe('PaymentsService', () => {
         it('con una referenciaExterna existente: marca y no la pisa', async () => {
           // Arrange
           pagoEnBase('cancelado', 'mercadopago', 'cancelado', { referenciaExterna: 'mo-viejo' })
+          tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
 
           // Act
           await webhook('APROBADO')
@@ -1401,6 +1477,7 @@ describe('PaymentsService', () => {
 
       it('aprobado sobre un pago cancelado: no lee la caja ni la guarda (la plata hay que devolverla)', async () => {
         pagoEnBase('pendiente', 'mercadopago', 'cancelado')
+        tx.sesionMesa.findUnique.mockResolvedValue({ estado: 'cerrada' })
 
         await webhook('APROBADO')
 
