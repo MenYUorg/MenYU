@@ -19,7 +19,7 @@ import { SessionAuthGuard } from '../auth/guards/session-auth.guard'
 import { Personal } from '../auth/decorators/personal.decorator'
 import { RequiereRolEn } from '../auth/decorators/requiere-rol.decorator'
 import { UsuarioActual } from '../auth/decorators/usuario-actual.decorator'
-import { ADMINISTRACION, SALON } from '../auth/roles-del-personal'
+import { ADMINISTRACION } from '../auth/roles-del-personal'
 import { UsuarioAutenticado } from '../auth/supabase/usuario-autenticado'
 import { PaymentsService } from './payments.service'
 import { ConfirmarEfectivoDto } from './dto/confirmar-efectivo.dto'
@@ -59,14 +59,6 @@ export class PaymentsController implements OnModuleInit {
   @ApiResponse({ status: 201, description: 'Pago en efectivo registrado' })
   solicitarEfectivo(@Body() body: SesionIdDto) {
     return this.payments.solicitarEfectivo(body.sesionId)
-  }
-
-  @Get('sesiones')
-  @RequiereRolEn({ query: 'restauranteId' }, ...SALON)
-  @ApiOperation({ summary: 'Listar sesiones de mesa de un restaurante (para caja)' })
-  @ApiResponse({ status: 200, description: 'Lista de sesiones con estado de pago' })
-  getSesiones(@Query('restauranteId') restauranteId: string) {
-    return this.payments.getSesiones(restauranteId)
   }
 
   @Get('requieren-revision')
