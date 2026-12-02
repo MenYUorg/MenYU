@@ -180,6 +180,10 @@ describe('DiscoveryPage', () => {
       renderPagina()
     })
 
+    it('el campo tiene el tope de largo del servidor (60): más daba "No pudimos buscar. Revisá tu conexión"', () => {
+      expect(buscador()).toHaveAttribute('maxlength', '60')
+    })
+
     it('con una sola letra avisa que hacen falta dos y no busca', async () => {
       await esperar()
 

@@ -102,6 +102,15 @@ describe('ClienteMenuPage', () => {
     })
 
     describe('header', () => {
+      // B-140: sin asistente el relleno de abajo era de 14 px y el botón del carrito tapaba el "+" de la última tarjeta
+      it('al final de la lista queda lugar para el botón del carrito, haya o no asistente', () => {
+        renderMenu(menuCompleto())
+
+        const lista = screen.getAllByText('Flan')[0].closest('[style*="overflow-y"]') as HTMLElement
+
+        expect(parseInt(lista.style.paddingBottom, 10)).toBeGreaterThanOrEqual(80)
+      })
+
       it('muestra el nombre del restaurante y el número de la mesa', () => {
         renderMenu(menuCompleto())
 

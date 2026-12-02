@@ -215,6 +215,7 @@ export function DiscoveryPage() {
                   inputMode="search"
                   enterKeyHint="search"
                   autoComplete="off"
+                  maxLength={60}
                   placeholder="Buscar restaurantes o platos"
                   aria-label="Buscar restaurantes o platos"
                   value={texto}

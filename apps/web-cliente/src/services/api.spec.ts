@@ -1,5 +1,6 @@
 import { cuentaDePrueba, sesionDeSupabase } from '../test/authClient'
 import { alRechazarElToken, api, ApiError } from './api'
+import { ErrorDeRed } from './errorDeRed'
 
 const fetchFalso = vi.fn()
 
@@ -42,6 +43,51 @@ describe('api', () => {
     })
   })
 
+  // B-132: lo que la persona lee cuando algo falla
+  describe('los mensajes de error', () => {
+    it.each([
+      ['una lista de validaciones (que vienen en inglés)', respuesta(400, { message: ['nombre must be shorter than or equal to 40 characters'] })],
+      ['un 400 sin cuerpo', respuesta(400)],
+    ])('%s dice que algún dato no es válido, sin "Error 400"', async (_caso, res) => {
+      fetchFalso.mockResolvedValue(res)
+
+      await expect(api.discovery.listar()).rejects.toMatchObject({
+        status: 400,
+        message: 'Algún dato no es válido. Revisá lo que escribiste e intentá de nuevo.',
+      })
+    })
+
+    it('un error del servidor (5xx) dice que hubo un problema, no "Internal server error"', async () => {
+      fetchFalso.mockResolvedValue(respuesta(500, { message: 'Internal server error' }))
+
+      await expect(api.discovery.listar()).rejects.toMatchObject({
+        status: 500,
+        message: 'Hubo un problema de nuestro lado. Probá de nuevo en unos minutos.',
+      })
+    })
+
+    it('un 503 con un texto para la persona lo conserva; el 503 pelado, no', async () => {
+      fetchFalso
+        .mockResolvedValueOnce(respuesta(503, { message: 'No se pudo renovar la conexión con Mercado Pago' }))
+        .mockResolvedValueOnce(respuesta(503, { message: 'Service Unavailable' }))
+
+      await expect(api.discovery.listar()).rejects.toMatchObject({ status: 503, message: 'No se pudo renovar la conexión con Mercado Pago' })
+      await expect(api.discovery.listar()).rejects.toMatchObject({ status: 503, message: 'Hubo un problema de nuestro lado. Probá de nuevo en unos minutos.' })
+    })
+
+    it('un 4xx con su propio mensaje lo conserva', async () => {
+      fetchFalso.mockResolvedValue(respuesta(409, { message: 'Ya existe un comensal con ese nombre en esta sesión' }))
+
+      await expect(api.discovery.listar()).rejects.toMatchObject({ status: 409, message: 'Ya existe un comensal con ese nombre en esta sesión' })
+    })
+
+    it('otro código sin cuerpo conserva "Error N"', async () => {
+      fetchFalso.mockResolvedValue(respuesta(418))
+
+      await expect(api.discovery.listar()).rejects.toMatchObject({ status: 418, message: 'Error 418' })
+    })
+  })
+
   // B-28: un pedido con el token de la mesa que vuelve rechazado avisa, para mirar si la mesa sigue abierta
   describe('el token de la mesa rechazado', () => {
     const oyente = vi.fn()
@@ -53,6 +99,15 @@ describe('api', () => {
       fetchFalso.mockResolvedValue(respuesta(status, { message: 'no' }))
 
       await expect(api.orders.list('jwt-de-mesa')).rejects.toBeInstanceOf(ApiError)
+
+      expect(oyente).toHaveBeenCalledWith('jwt-de-mesa')
+    })
+
+    // B-135: pedir con la mesa ya cerrada vuelve como un 400 "Sesión no activa": también hay que mirar si sigue abierta
+    it('un 400 "Sesión no activa" avisa con ese token', async () => {
+      fetchFalso.mockResolvedValue(respuesta(400, { message: 'Sesión no activa' }))
+
+      await expect(api.orders.list('jwt-de-mesa')).rejects.toMatchObject({ status: 400, message: 'Sesión no activa' })
 
       expect(oyente).toHaveBeenCalledWith('jwt-de-mesa')
     })
@@ -118,13 +173,14 @@ describe('api', () => {
       })
     })
 
-    it('sin conexión el error no trae código', async () => {
+    it('sin conexión el error no trae código y dice qué pasó en castellano', async () => {
       fetchFalso.mockRejectedValue(new TypeError('Failed to fetch'))
 
       const error: unknown = await api.sessions.open({ qrToken: 'qr-1' }).catch((e: unknown) => e)
 
-      expect(error).toBeInstanceOf(TypeError)
+      expect(error).toBeInstanceOf(ErrorDeRed)
       expect((error as { status?: unknown }).status).toBeUndefined()
+      expect((error as Error).message).toBe('No pudimos conectarnos. Revisá tu conexión e intentá de nuevo.')
     })
 
     describe('con o sin una cuenta iniciada', () => {

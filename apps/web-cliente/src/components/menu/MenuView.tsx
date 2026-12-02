@@ -295,7 +295,7 @@ export function MenuView({ modo, restauranteId }: MenuViewProps) {
       <ChipsSecciones secciones={seccionesConId} activa={categoriaActiva} onElegir={handleCategoriaClick} />
 
       {/* Con el asistente, lugar abajo para que el último plato se vea entero por encima de los botones flotantes. */}
-      <div ref={scrollContainerRef} style={{ flex: 1, overflowY: 'auto', padding: conAsistente ? '14px 14px 88px' : 14 }}>
+      <div ref={scrollContainerRef} style={{ flex: 1, overflowY: 'auto', padding: '14px 14px 88px' }}>
         <SeccionesMenu
           descuentos={descuentosFiltrados}
           recomendados={recomendadosFiltrados}

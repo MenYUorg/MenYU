@@ -423,6 +423,12 @@ describe('ItemDetailPage', () => {
         expect(screen.getByText('📝')).toHaveAttribute('aria-hidden', 'true')
       })
 
+      it('la nota tiene el tope de largo del servidor (500), para no llegar a un "Error 400"', () => {
+        renderDetalle('hamb', menuConCategoria(hamburguesa()))
+
+        expect(screen.getByRole('textbox', { name: 'Nota para cocina' })).toHaveAttribute('maxlength', '500')
+      })
+
       it('lo que se escribe llega al carrito', () => {
         renderDetalle('hamb', menuConCategoria(hamburguesa()))
 
@@ -430,6 +436,42 @@ describe('ItemDetailPage', () => {
         fireEvent.click(botonAgregar())
 
         expect(useCarritoStore.getState().items[0].nota).toBe('sin sal')
+      })
+    })
+
+    // B-139: un ingrediente que se puede quitar y también agregar no puede ir en las dos cosas a la vez: el servidor rechaza el
+    // pedido entero ("Un ingrediente no se puede modificar dos veces")
+    describe('un ingrediente que se puede quitar y agregar', () => {
+      const queso = crearExtra({
+        id: 'ii-queso-doble',
+        esOriginal: true,
+        esRemovible: true,
+        esAgregable: true,
+        precioExtra: 200,
+        cantidadMax: 2,
+        ingrediente: { id: 'ing-queso', restauranteId: 'rest-1', nombre: 'Queso', esAlergeno: false },
+      })
+      const conQueso = () => crearPlato({ id: 'hamb', nombre: 'Hamburguesa', precioBase: 1000, ingredientes: [queso] })
+
+      it('al agregarlo como extra deja de estar quitado', () => {
+        renderDetalle('hamb', menuConCategoria(conQueso()))
+        fireEvent.click(screen.getByRole('switch', { name: 'Queso, incluida' }))
+        expect(screen.getByRole('switch', { name: 'Queso, quitada' })).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Sumar Queso' }))
+
+        expect(screen.getByRole('switch', { name: 'Queso, incluida' })).toBeInTheDocument()
+      })
+
+      it('al quitarlo deja de estar agregado como extra, y el precio vuelve al del plato', () => {
+        renderDetalle('hamb', menuConCategoria(conQueso()))
+        fireEvent.click(screen.getByRole('button', { name: 'Sumar Queso' }))
+        expect(botonAgregar()).toHaveTextContent('1.200')
+
+        fireEvent.click(screen.getByRole('switch', { name: 'Queso, incluida' }))
+
+        expect(screen.getByRole('button', { name: 'Restar Queso' })).toHaveAttribute('aria-disabled', 'true')
+        expect(botonAgregar()).toHaveTextContent('1.000')
       })
     })
 

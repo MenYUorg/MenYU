@@ -78,6 +78,52 @@ describe('PagarPage', () => {
     expect(await screen.findByText('$ 3.000')).toBeInTheDocument() // saldo pendiente (ya se pagó una parte)
   })
 
+  // B-115: el subtotal tiene que coincidir con las filas, y lo que el mozo canceló no se lista
+  it('dos hamburguesas con modificaciones distintas son dos filas, cada una con su precio y sus modificaciones', async () => {
+    listar.mockResolvedValue([
+      {
+        id: 'p1',
+        estado: 'pendiente',
+        items: [
+          { id: 'i1', cantidad: 1, precioUnitario: '1700.00', item: { nombre: 'Hamburguesa' }, mods: [{ accion: 'agregar', cantidad: '1.000', itemIngrediente: { ingrediente: { nombre: 'Queso Extra' } } }] },
+          { id: 'i2', cantidad: 1, precioUnitario: '1500.00', item: { nombre: 'Hamburguesa' }, mods: [] },
+        ],
+      },
+    ] as never)
+
+    await abrir()
+
+    await screen.findByText('Cuenta de la mesa')
+    const filas = within(screen.getByRole('table')).getAllByRole('row').map((f) => f.textContent)
+    expect(filas[1]).toContain('Con Queso Extra, 1')
+    expect(filas[1]).toContain('$\u00a01.700')
+    expect(filas[2]).toContain('$\u00a01.500')
+    expect(filas[3]).toContain('$\u00a03.200')
+  })
+
+  it('no lista lo que el mozo canceló ni lo anulado, y cuenta la cantidad que quedó', async () => {
+    listar.mockResolvedValue([
+      {
+        id: 'p1',
+        estado: 'pendiente',
+        items: [
+          { id: 'i1', cantidad: 3, cantidadEditada: 1, precioUnitario: 1500, item: { nombre: 'Milanesa' } },
+          { id: 'i2', cantidad: 1, cantidadEditada: 0, precioUnitario: 2300, item: { nombre: 'Provoleta' } },
+        ],
+      },
+      { id: 'p2', estado: 'anulado', items: [{ id: 'i3', cantidad: 2, precioUnitario: 900, item: { nombre: 'Flan' } }] },
+    ] as never)
+
+    await abrir()
+
+    await screen.findByText('Cuenta de la mesa')
+    expect(fila('Milanesa')).toEqual(['Milanesa', '1', '$\u00a01.500', '$\u00a01.500'])
+    expect(screen.queryByText('Provoleta')).not.toBeInTheDocument()
+    expect(screen.queryByText('Flan')).not.toBeInTheDocument()
+    const filasDeLaTabla = within(screen.getByRole('table')).getAllByRole('row')
+    expect(filasDeLaTabla[filasDeLaTabla.length - 1].textContent).toContain('$\u00a01.500')
+  })
+
   it('si el saldo no llega muestra un guion y deja pagar igual', async () => {
     saldo.mockRejectedValue(new Error('caído'))
 

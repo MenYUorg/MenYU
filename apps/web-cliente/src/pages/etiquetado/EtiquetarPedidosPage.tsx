@@ -226,6 +226,7 @@ export function EtiquetarPedidosPage() {
     if (enProceso.has(key)) return
 
     setEnProceso((prev) => new Set(prev).add(key))
+    setErrorComensales(null)
     try {
       const yaEtiquetado = item.etiquetas.some((c) => c.id === comensal.id)
       if (yaEtiquetado) {
@@ -233,6 +234,9 @@ export function EtiquetarPedidosPage() {
       } else {
         await etiquetar(item.pedidoItemId, comensal.id)
       }
+    } catch (e) {
+      // Antes no tenía `catch`: el chip no cambiaba y no se decía nada (B-126)
+      setErrorComensales(e instanceof Error ? e.message : 'No se pudo guardar la etiqueta. Probá de nuevo.')
     } finally {
       setEnProceso((prev) => {
         const next = new Set(prev)
