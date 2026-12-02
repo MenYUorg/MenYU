@@ -278,6 +278,8 @@ export class MercadoPagoOAuthService {
   }
 
   private claveState(): string {
+    // Sin secreto la clave sería "undefined:mp-oauth-state", y cualquiera podría firmar un state válido.
+    if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET no está configurado')
     return `${process.env.JWT_SECRET}:${STATE_AUDIENCE}`
   }
 

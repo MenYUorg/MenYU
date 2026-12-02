@@ -152,6 +152,36 @@ describe('conexión de la cuenta de Mercado Pago', () => {
     })
   })
 
+  describe('sin JWT_SECRET', () => {
+    beforeEach(() => {
+      delete process.env.JWT_SECRET
+    })
+    afterEach(() => {
+      process.env.JWT_SECRET = SECRETO
+    })
+
+    it('iniciar la conexión falla: no se arma una URL con un state firmado con una clave por defecto', async () => {
+      const res = await conectar(CUENTAS.OWNER_A)
+
+      expect(res.status).toBe(500)
+      expect(res.body.url).toBeUndefined()
+    })
+
+    it('el callback rechaza un state firmado con "undefined:mp-oauth-state": no llama a MP ni guarda nada', async () => {
+      const stateFalsificado = jwtDeLogin.sign(
+        { restauranteId: REST, usuarioId: CUENTAS.OWNER_A.id },
+        { secret: 'undefined:mp-oauth-state', audience: 'mp-oauth-state', expiresIn: '10m' },
+      )
+
+      const res = await callback(stateFalsificado)
+
+      expect(res.status).toBe(302)
+      expect(res.headers['location']).toBe('https://admin.menyu.test/admin/mercado-pago?mp=error&motivo=fallo')
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(prisma.restaurante.update).not.toHaveBeenCalled()
+    })
+  })
+
   describe('callback', () => {
     it('con el state que emitió el servidor guarda la cuenta en ese restaurante y vuelve al admin', async () => {
       const state = await stateEmitido()
