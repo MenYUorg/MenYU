@@ -44,7 +44,7 @@ export function DefinirContrasenaPage({ modo }: { modo: ModoContrasena }) {
   // El token se canjea una sola vez: si después falla updateUser (por ejemplo, una contraseña débil), se reintenta
   // solo eso, con la sesión que dejó verifyOtp.
   const [canjeado, setCanjeado] = useState(false)
-  const [linkInvalido, setLinkInvalido] = useState<string | null>(tokenHash ? null : 'Este link no es válido.')
+  const [linkInvalido, setLinkInvalido] = useState<string | null>(null)
   const [contrasena, setContrasena] = useState('')
   const [repetida, setRepetida] = useState('')
   const [errores, setErrores] = useState<Errores>({})
@@ -114,16 +114,18 @@ export function DefinirContrasenaPage({ modo }: { modo: ModoContrasena }) {
     )
   }
 
-  // Sin token en la URL (por ejemplo, al volver atrás desde Google, porque se saca de la barra al abrir el link): el
-  // link del mail puede seguir sirviendo, no hace falta pedir otro.
-  if (!tokenHash && modo === 'invitacion') {
+  // Sin token en la URL (al volver atrás desde Google o al recargar la página, porque se saca de la barra al abrir el
+  // link): el link del mail puede seguir sirviendo, no hace falta pedir otro (B-151: decía "Este link ya no sirve").
+  if (!tokenHash) {
     return (
       <Marco titulo={titulo}>
         <Encabezado titulo="Abrí el link del mail">
-          Para crear tu contraseña, abrí de nuevo el link del mail de invitación. Si ya entraste con Google o ya creaste
-          tu contraseña, ingresá desde el inicio.
+          {modo === 'invitacion'
+            ? 'Para crear tu contraseña, abrí de nuevo el link del mail de invitación. Si ya entraste con Google o ya creaste tu contraseña, ingresá desde el inicio.'
+            : 'Para elegir tu contraseña nueva, abrí de nuevo el link del mail. Si ya lo usaste o pasó más de una hora, pedí uno nuevo.'}
         </Encabezado>
-        <p className="text-sm">
+        <p className="flex flex-wrap gap-x-6 gap-y-3 text-sm">
+          {modo === 'recuperacion' && <Enlace to="/olvide-contrasena">Pedir un link nuevo</Enlace>}
           <Enlace to="/">Ingresar</Enlace>
         </p>
       </Marco>

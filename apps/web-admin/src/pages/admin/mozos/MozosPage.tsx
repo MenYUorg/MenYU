@@ -178,14 +178,19 @@ function InputField({
 
 /* ── ModalBase ──────────────────────────────────────────────────────────────── */
 
-function ModalBase({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function ModalBase({ title, onClose, children, bloqueado = false }: {
+  title: string; onClose: () => void; children: React.ReactNode
+  /** Mientras algo se está enviando no se cierra (ni tocando el fondo ni con la X): si falla, el error se perdería con el modal. */
+  bloqueado?: boolean
+}) {
+  const cerrar = () => { if (!bloqueado) onClose() }
   return (
     <div
       style={{
         position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100,
       }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onClick={(e) => { if (e.target === e.currentTarget) cerrar() }}
     >
       <div style={{
         background: 'white', width: 420, borderRadius: 16, padding: 28,
@@ -195,7 +200,7 @@ function ModalBase({ title, onClose, children }: { title: string; onClose: () =>
           <span style={{ fontFamily: 'Montserrat, sans-serif', fontWeight: 700, fontSize: 18, color: C.navy }}>
             {title}
           </span>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.muted, padding: 4 }}>
+          <button onClick={cerrar} disabled={bloqueado} style={{ background: 'none', border: 'none', cursor: bloqueado ? 'not-allowed' : 'pointer', color: C.muted, padding: 4 }}>
             <X size={18} />
           </button>
         </div>
@@ -725,8 +730,15 @@ export function MozosPage() {
 
   async function handleInvitar() {
     if (!selectedRestauranteId || !rolActual) return
-    if (!invitarEmail || !invitarNombre) {
+    // Sin espacios de más (un email pegado con un espacio al final lo rechazaba el servidor) y con forma de email (B-148)
+    const email = invitarEmail.trim()
+    const nombre = invitarNombre.trim()
+    if (!email || !nombre) {
       setInvitarError('Completá el email y el nombre')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setInvitarError('Ingresá un email válido, por ejemplo nombre@dominio.com')
       return
     }
     const ambito = ambitoDeLaInvitacion(invitarRol, marcaId, selectedRestauranteId)
@@ -738,16 +750,16 @@ export function MozosPage() {
     setInvitarError('')
     try {
       const { invitacionEnviada } = await api.invitaciones.crear({
-        email: invitarEmail,
-        nombre: invitarNombre,
+        email,
+        nombre,
         rol: invitarRol,
         ...ambito,
       })
       setShowInvitar(false)
       setInvitadoAviso(
         invitacionEnviada
-          ? `Invitación enviada a ${invitarEmail}`
-          : `${invitarEmail} ya tenía cuenta en MenYU: ya puede entrar, sin mail de invitación`,
+          ? `Invitación enviada a ${email}`
+          : `${email} ya tenía cuenta en MenYU: ya puede entrar, sin mail de invitación`,
       )
       await loadPersonal(selectedRestauranteId)
       await loadData(selectedRestauranteId)
@@ -1126,7 +1138,7 @@ export function MozosPage() {
 
       {/* ── Modal: Invitar ── */}
       {showInvitar && (
-        <ModalBase title="Invitar a alguien" onClose={() => setShowInvitar(false)}>
+        <ModalBase title="Invitar a alguien" onClose={() => setShowInvitar(false)} bloqueado={invitarLoading}>
           <p style={{ fontFamily: 'Inter, sans-serif', fontSize: 13, color: C.sub, marginBottom: 16, marginTop: -8 }}>
             Le llega un mail para elegir su contraseña. No hace falta cargarle ninguna.
           </p>
@@ -1164,10 +1176,12 @@ export function MozosPage() {
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
             <button
               onClick={() => setShowInvitar(false)}
+              disabled={invitarLoading}
               style={{
                 border: `1px solid ${C.border}`, borderRadius: 8, background: 'white',
                 color: C.sub, fontFamily: 'Inter, sans-serif', fontSize: 13,
-                padding: '8px 16px', cursor: 'pointer',
+                padding: '8px 16px', cursor: invitarLoading ? 'not-allowed' : 'pointer',
+                opacity: invitarLoading ? 0.6 : 1,
               }}
             >
               Cancelar

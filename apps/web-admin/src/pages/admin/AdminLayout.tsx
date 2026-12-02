@@ -236,7 +236,7 @@ function SelectorDeRestaurante() {
 export function AdminLayout() {
   const perfil = usePerfil()
   const navSections = NAV_BY_ROL[useRolActual() ?? 'GERENTE']
-  const { restaurantes, selectedRestauranteId, loadContext, cargado } = useContextStore()
+  const { restaurantes, selectedRestauranteId, loadContext, cargado, errorDeCarga, reintentarContexto } = useContextStore()
   const location = useLocation()
   // web-auth manda ?marcaId= o ?restauranteId= con lo que eligió la persona. Se lee del primer render, antes de que
   // AdminRedirect cambie la URL, y vale como preferencia: el acceso lo decide el backend.
@@ -263,6 +263,9 @@ export function AdminLayout() {
       onCerrarSesion={() => { void logout() }}
       // Las pantallas piden sus datos al montarse: esperan a saber de qué restaurante (B-58)
       cargando={!cargado}
+      // Si el contexto no cargó, un aviso con "Reintentar" en lugar de pantallas vacías (B-123)
+      errorDeCarga={cargado ? errorDeCarga : null}
+      onReintentar={() => { void reintentarContexto() }}
       // Cada restaurante, su pantalla: lo cargado del anterior no se muestra en el nuevo (B-71)
       claveDeContenido={selectedRestauranteId ?? undefined}
     />

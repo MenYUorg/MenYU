@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Restaurante } from '@menyu/types'
 import { api, type MesaConQr, type SesionActiva } from '../../../services/api'
+import { imprimirQr } from '../../../utils/imprimirQr'
 import { TablesPage } from './TablesPage'
 
 let rolActual: 'OWNER' | 'GERENTE' | null = 'OWNER'
@@ -21,6 +22,8 @@ vi.mock('../../../services/api', () => ({
     restaurantes: { update: vi.fn() },
   },
 }))
+
+vi.mock('../../../utils/imprimirQr', () => ({ imprimirQr: vi.fn() }))
 
 const { useContextStore } = await import('../../../store/contextStore')
 const mesasApi = vi.mocked(api.mesas)
@@ -218,7 +221,8 @@ describe('TablesPage', () => {
   })
 
   describe('detalle de una mesa', () => {
-    it('muestra el PIN y el QR; "Imprimir QR" lo abre en otra pestaña', async () => {
+    // B-121: la tarjeta de 8 × 11 cm (mesa, QR y PIN) se imprime desde un iframe, no se abre la imagen suelta en otra pestaña
+    it('muestra el PIN y el QR; "Imprimir QR" imprime la tarjeta de la mesa', async () => {
       const abrirVentana = vi.spyOn(window, 'open').mockImplementation(() => null)
       await abrir()
 
@@ -228,21 +232,44 @@ describe('TablesPage', () => {
       expect(screen.getByText('001')).toBeInTheDocument()
       expect(screen.getByAltText('QR mesa 1')).toHaveAttribute('src', LIBRE.qrImage)
       fireEvent.click(screen.getByRole('button', { name: /Imprimir QR/ }))
-      expect(abrirVentana).toHaveBeenCalledWith(LIBRE.qrImage, '_blank')
+      expect(imprimirQr).toHaveBeenCalledWith({ numero: LIBRE.numero, pin: LIBRE.pin, qrImage: LIBRE.qrImage })
+      expect(abrirVentana).not.toHaveBeenCalled()
       abrirVentana.mockRestore()
     })
 
-    it('regenera el QR y muestra el nuevo; si falla muestra el error', async () => {
+    // B-122: regenerar invalida el QR impreso en la mesa; ya no se hace con un toque suelto
+    it('regenerar el QR pide confirmación; si se cancela no se regenera', async () => {
+      await abrir()
+      fireEvent.click(tile('1'))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Regenerar QR' }))
+
+      expect(screen.getByText('¿Regenerar el QR de la mesa 1?')).toBeInTheDocument()
+      expect(screen.getByText(/va a dejar de servir/)).toBeInTheDocument()
+      expect(mesasApi.regenerarQr).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+      expect(screen.queryByText('¿Regenerar el QR de la mesa 1?')).not.toBeInTheDocument()
+      expect(mesasApi.regenerarQr).not.toHaveBeenCalled()
+      expect(screen.getByAltText('QR mesa 1')).toHaveAttribute('src', LIBRE.qrImage)
+    })
+
+    it('regenera el QR al confirmar y muestra el nuevo; si falla muestra el error', async () => {
       mesasApi.regenerarQr.mockResolvedValueOnce({ ...LIBRE, qrImage: 'data:nuevo' }).mockRejectedValueOnce('raro')
       await abrir()
       fireEvent.click(tile('1'))
 
       fireEvent.click(screen.getByRole('button', { name: 'Regenerar QR' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Sí, regenerar' }))
       await vi.waitFor(() => expect(screen.getByAltText('QR mesa 1')).toHaveAttribute('src', 'data:nuevo'))
       expect(mesasApi.regenerarQr).toHaveBeenCalledWith('m1')
+      expect(screen.queryByText('¿Regenerar el QR de la mesa 1?')).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: 'Regenerar QR' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Sí, regenerar' }))
       expect(await screen.findByText('Error al regenerar QR')).toBeInTheDocument()
+      expect(screen.queryByText('¿Regenerar el QR de la mesa 1?')).not.toBeInTheDocument()
     })
 
     it('con la mesa ocupada no deja regenerar ni eliminar', async () => {
@@ -363,10 +390,25 @@ describe('TablesPage', () => {
 
       expect(screen.queryByText('Guardado')).not.toBeInTheDocument()
       expect(useContextStore.getState().restaurantes[0].modoSesion).toBe('abierto')
+      // B-150: el cambio vuelve atrás y se dice por qué
+      expect(screen.getByRole('alert')).toHaveTextContent('No se pudo guardar el cambio')
       fireEvent.mouseEnter(screen.getByText('Seguro'))
       fireEvent.mouseLeave(screen.getByText('Seguro'))
       fireEvent.click(screen.getByText('Configuración del restaurante').parentElement!.parentElement!.querySelector('button')!)
       expect(screen.queryByText('Configuración del restaurante')).not.toBeInTheDocument()
+    })
+
+    it('el aviso del error se va al intentar de nuevo', async () => {
+      actualizarRestaurante.mockRejectedValueOnce(new Error('caído')).mockResolvedValueOnce({} as never)
+      await abrir()
+      abrirConfig()
+      await act(async () => { fireEvent.click(screen.getByText('Seguro')) })
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+
+      await act(async () => { fireEvent.click(screen.getByText('Seguro')) })
+
+      expect(screen.queryByText('No se pudo guardar el cambio. Probá de nuevo.')).not.toBeInTheDocument()
+      expect(useContextStore.getState().restaurantes[0].modoSesion).toBe('seguro')
     })
   })
 })

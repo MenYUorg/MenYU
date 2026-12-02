@@ -84,11 +84,17 @@ interface ContextStore {
   selectedRestauranteId: string | null
   /** El perfil con el que se cargó el contexto, para poder recargarlo sin volver a pedirlo. */
   perfil: PerfilUsuario | null
+  /** Lo que web-auth dejó en la URL en la primera carga: el reintento vuelve a usarlo. */
+  preferencia: PreferenciaDeContexto | undefined
   /** `true` desde que terminó la primera carga, haya salido bien o no. Hasta entonces no se sabe qué restaurante es. */
   cargado: boolean
+  /** Por qué no se pudo cargar el contexto (la primera vez), para mostrarlo con "Reintentar" en lugar de una pantalla vacía (B-123). */
+  errorDeCarga: string | null
   loadContext: (perfil: PerfilUsuario, preferencia?: PreferenciaDeContexto) => Promise<void>
   /** Vuelve a leer marcas y restaurantes (después de cambiar un logo o la dirección), sin tocar lo elegido. */
   refreshContext: () => Promise<void>
+  /** Vuelve a cargar el contexto después de un error: las pantallas esperan de nuevo ("Cargando…") en lugar de mostrarse vacías. */
+  reintentarContexto: () => Promise<void>
   setMarca: (id: string) => void
   setRestaurante: (id: string) => void
 }
@@ -103,7 +109,16 @@ export const useContextStore = create<ContextStore>()((set, get) => ({
   // El guardado en el navegador no se usa hasta comprobar que está en la lista: puede ser de otra persona (B-58)
   selectedRestauranteId: null,
   perfil: null,
+  preferencia: undefined,
   cargado: false,
+  errorDeCarga: null,
+
+  reintentarContexto: async () => {
+    const { perfil, preferencia, loadContext } = get()
+    if (!perfil) return
+    set({ cargado: false, errorDeCarga: null })
+    await loadContext(perfil, preferencia)
+  },
 
   refreshContext: async () => {
     const { perfil, loadContext } = get()
@@ -116,7 +131,7 @@ export const useContextStore = create<ContextStore>()((set, get) => ({
     const enCurso = cargaEnCurso
     if (enCurso) return enCurso
 
-    set({ perfil })
+    set({ perfil, errorDeCarga: null, ...(preferencia ? { preferencia } : {}) })
     const esOwner = perfil.membresias.some((m) => m.rol === 'OWNER')
     cargaEnCurso = (async () => {
       try {
@@ -141,8 +156,17 @@ export const useContextStore = create<ContextStore>()((set, get) => ({
           selectedMarcaId: marcaDelRestaurante ?? marcaPreferida ?? marcas[0]?.id ?? null,
           selectedRestauranteId,
         })
-      } catch {
-        // Un 401 lo resuelve services/api (renueva la sesión o vuelve a web-auth); un 403 deja el contexto vacío.
+      } catch (e) {
+        // Un 401 lo resuelve services/api (renueva la sesión o vuelve a web-auth). Si ya había un contexto cargado, una
+        // recarga que falla (después de cambiar un logo, por ejemplo) deja lo que había; solo la primera carga es un error a la vista.
+        const status = (e as { status?: number } | null)?.status
+        if (status !== 401 && !get().cargado) {
+          set({
+            errorDeCarga: status === 403
+              ? 'Esta cuenta no tiene acceso a ningún restaurante. Si te parece un error, pedile acceso a quien te invitó.'
+              : 'No pudimos cargar tus restaurantes. Revisá tu conexión y probá de nuevo.',
+          })
+        }
       } finally {
         cargaEnCurso = null
         set({ cargado: true })

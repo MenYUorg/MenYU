@@ -10,6 +10,7 @@ import { io, type Socket } from 'socket.io-client'
 import { useContextStore } from '../../../store/contextStore'
 import { api } from '../../../services/api'
 import type { MesaConQr, SesionActiva } from '../../../services/api'
+import { imprimirQr } from '../../../utils/imprimirQr'
 
 // ── Bell shake animation ───────────────────────────────────────────────────────
 if (typeof document !== 'undefined' && !document.getElementById('gmp-bell-css')) {
@@ -132,7 +133,7 @@ function ModalConfirmar({
 
 // ── ModalQrPin ─────────────────────────────────────────────────────────────────
 function ModalQrPin({ mesa, onClose, onRegenerar, regenerando }: {
-  mesa: MesaConQr; onClose: () => void; onRegenerar: () => Promise<void>; regenerando: boolean
+  mesa: MesaConQr; onClose: () => void; onRegenerar: () => void; regenerando: boolean
 }) {
   const ocupada = mesa.estado === 'ocupada'
   return (
@@ -173,13 +174,13 @@ function ModalQrPin({ mesa, onClose, onRegenerar, regenerando }: {
         {/* Botones */}
         <div style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <button
-            onClick={() => window.open(mesa.qrImage, '_blank')}
+            onClick={() => imprimirQr({ numero: mesa.numero, pin: mesa.pin, qrImage: mesa.qrImage })}
             style={{ width: '100%', borderRadius: 8, padding: 10, fontSize: 13, fontFamily: 'Inter,sans-serif', fontWeight: 600, border: `1px solid ${C.border}`, background: 'white', color: '#374151', cursor: 'pointer' }}
           >
             Imprimir QR
           </button>
           <button
-            onClick={() => { void onRegenerar() }}
+            onClick={onRegenerar}
             disabled={ocupada || regenerando}
             title={ocupada ? 'No se puede regenerar con mesa ocupada' : undefined}
             style={{ width: '100%', borderRadius: 8, padding: 10, fontSize: 13, fontFamily: 'Inter,sans-serif', fontWeight: 600, border: `1px solid ${C.border}`, background: 'white', color: '#374151', cursor: ocupada || regenerando ? 'not-allowed' : 'pointer', opacity: ocupada || regenerando ? 0.4 : 1 }}
@@ -363,6 +364,7 @@ export function GerenceMesasPage() {
   const [notificacion,     setNotificacion]     = useState<Notificacion | null>(null)
   const [showQrPin,        setShowQrPin]        = useState(false)
   const [regenerandoQr,    setRegenerandoQr]    = useState(false)
+  const [confirmRegenerarQr, setConfirmRegenerarQr] = useState(false)
   const [hovQrBtn,         setHovQrBtn]         = useState(false)
   const notifCounter = useRef(0)
 
@@ -543,6 +545,7 @@ export function GerenceMesasPage() {
       setErrorDeAccion(`No se pudo regenerar el QR: ${e instanceof Error ? e.message : 'probá de nuevo'}`)
     } finally {
       setRegenerandoQr(false)
+      setConfirmRegenerarQr(false)
     }
   }
 
@@ -760,8 +763,20 @@ export function GerenceMesasPage() {
           <ModalQrPin
             mesa={mesaSeleccionada}
             onClose={() => setShowQrPin(false)}
-            onRegenerar={handleRegenerarQr}
+            onRegenerar={() => setConfirmRegenerarQr(true)}
             regenerando={regenerandoQr}
+          />
+        )}
+
+        {showQrPin && confirmRegenerarQr && (
+          <ModalConfirmar
+            title={`¿Regenerar el QR de la mesa ${mesaSeleccionada.numero}?`}
+            text="El QR que está impreso en la mesa va a dejar de servir: hay que imprimir el nuevo y ponerlo en su lugar. El PIN no cambia."
+            confirmLabel="Sí, regenerar"
+            confirmColor={C.orange}
+            loading={regenerandoQr}
+            onConfirm={() => { void handleRegenerarQr() }}
+            onCancel={() => setConfirmRegenerarQr(false)}
           />
         )}
 
