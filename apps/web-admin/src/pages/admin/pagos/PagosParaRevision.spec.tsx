@@ -84,6 +84,8 @@ describe('PagosParaRevision', () => {
     expect(textoDeRevision('aprobado-sobre-sesion-cerrada').hacer).toMatch(/Revisá si esa mesa ya se pagó/)
     expect(textoDeRevision('aprobado-sin-turno').que).toMatch(/no figura en el resumen de ningún turno/)
     expect(textoDeRevision('aprobado-sin-turno').hacer).toMatch(/No hay nada que devolver/)
+    expect(textoDeRevision('aprobado-de-mas').titulo).toBe('Cobrado de más')
+    expect(textoDeRevision('aprobado-de-mas').hacer).toMatch(/reembolso parcial/)
   })
 
   it('un motivo desconocido o ausente tiene un texto genérico, sin romper', async () => {

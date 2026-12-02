@@ -17,7 +17,7 @@ import { isAllowedOrigin } from '../common/is-allowed-origin'
 import { runSerializableTransaction } from '../common/run-serializable-transaction'
 import { SELECT_DISPONIBILIDAD, restauranteDisponible } from '../common/restaurante-disponible'
 import { atribucionDelCobro } from '../common/atribucion-del-cobro'
-import { restarMontos, sumarMontos } from '../common/montos'
+import { aCentavos, restarMontos, sumarMontos } from '../common/montos'
 import { cerrarSesionDeMesa } from '../common/cerrar-sesion-de-mesa'
 import { cajaDeMercadoPago, cajaDelCobro } from '../caja/caja-del-cobro'
 import { MENSAJE_MP_NO_DISPONIBLE, traducirOperacionSimultanea } from '../caja/conflictos'
@@ -31,6 +31,7 @@ import {
   ESTADO_PAGO_CANCELADO,
 } from '../common/estado-pago.constant'
 import {
+  MOTIVO_REVISION_APROBADO_DE_MAS,
   MOTIVO_REVISION_APROBADO_SIN_TURNO,
   MOTIVO_REVISION_APROBADO_SOBRE_CANCELADO,
   MOTIVO_REVISION_APROBADO_SOBRE_SESION_CERRADA,
@@ -533,10 +534,20 @@ export class PaymentsService {
       // notificación (sin turno y después sesión cerrada). Vive dentro del callback: el reintento por P2034 arranca de
       // nuevo desde la foto de `actual`.
       let yaMarcado = actual?.requiereRevision ?? false
+      // El motivo que escribió esta notificación (no uno de antes): es el único que 'aprobado-de-mas' puede reemplazar.
+      let motivoDeEstaNotificacion: MotivoRevision | null = null
       const marcar = (motivo: MotivoRevision) => {
         if (yaMarcado) return { requiereRevision: true }
         yaMarcado = true
+        motivoDeEstaNotificacion = motivo
         return { requiereRevision: true, motivoRevision: motivo }
+      }
+      // Cobrado de más: pisa a 'aprobado-sin-turno' de esta misma notificación (es el que pide devolver plata); con
+      // cualquier otro motivo previo se comporta como `marcar`.
+      const marcarAprobadoDeMas = () => {
+        if (motivoDeEstaNotificacion !== MOTIVO_REVISION_APROBADO_SIN_TURNO) return marcar(MOTIVO_REVISION_APROBADO_DE_MAS)
+        motivoDeEstaNotificacion = MOTIVO_REVISION_APROBADO_DE_MAS
+        return { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_DE_MAS }
       }
 
       if (
@@ -608,7 +619,16 @@ export class PaymentsService {
 
       // La mesa quedó cobrada: el helper cancela lo que siga pendiente (p. ej. un efectivo que un comensal pidió). El
       // pago de este webhook ya está aprobado, no entra.
-      if (await cerrarSesionDeMesa(tx, pagoActual.sesionId, pagoActual.sesion.mesaId, new Date())) return true
+      if (await cerrarSesionDeMesa(tx, pagoActual.sesionId, pagoActual.sesion.mesaId, new Date())) {
+        // Lo cobrado supera el total (el monto del pago quedó viejo): la mesa se cerró igual y la diferencia se devuelve.
+        if (aCentavos(totalCubierto) > aCentavos(totalSesion)) {
+          await tx.pago.update({ where: { id: pagoId }, data: marcarAprobadoDeMas() })
+          this.logger.warn(
+            `procesarWebhookMercadoPago: MP aprobado por más que el total de la sesión (cobrado ${totalCubierto}, total ${totalSesion}); devolver la diferencia (${detalle})`,
+          )
+        }
+        return true
+      }
 
       // La sesión se cerró entre la lectura de arriba y el helper: el mismo caso.
       return marcarSesionCerrada()

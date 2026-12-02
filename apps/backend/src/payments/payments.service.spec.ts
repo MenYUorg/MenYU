@@ -18,6 +18,7 @@ import {
 } from '../common/estado-pago.constant'
 import { MercadoPagoNoConectadoError } from './clasificar-error-del-webhook'
 import {
+  MOTIVO_REVISION_APROBADO_DE_MAS,
   MOTIVO_REVISION_APROBADO_SIN_TURNO,
   MOTIVO_REVISION_APROBADO_SOBRE_CANCELADO,
   MOTIVO_REVISION_APROBADO_SOBRE_SESION_CERRADA,
@@ -1331,6 +1332,47 @@ describe('PaymentsService', () => {
           },
           { where: { id: PAGO_ID }, data: { requiereRevision: true } },
         ])
+      })
+
+      it('sesión de 1000 y pago MP por 1200: aprobado, marcado "aprobado-de-mas", sesión cerrada', async () => {
+        pagoEnBase('pendiente')
+        mockDivision.calcularTotalSesion.mockResolvedValue(1000)
+        tx.pago.findMany.mockResolvedValue([{ monto: 1200 }])
+
+        await webhook('APROBADO')
+
+        expect(updates()).toEqual([
+          { where: { id: PAGO_ID }, data: expect.objectContaining({ estado: ESTADO_PAGO_APROBADO, turnoCajaId: 'apertura-1' }) },
+          { where: { id: PAGO_ID }, data: { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_DE_MAS } },
+        ])
+        expect(tx.sesionMesa.updateMany).toHaveBeenCalled()
+        expect(mockGateway.emitSesionCobrada).toHaveBeenCalled()
+        expect(warnSpy.mock.calls.map(([m]) => String(m)).some((m) => m.includes('por más que el total'))).toBe(true)
+      })
+
+      it('sin turno abierto y pagado de más: "aprobado-de-mas" reemplaza a "aprobado-sin-turno", sin caja y con la sesión cerrada', async () => {
+        pagoEnBase('pendiente')
+        mockDivision.calcularTotalSesion.mockResolvedValue(1000)
+        tx.pago.findMany.mockResolvedValue([{ monto: 1200 }])
+        tx.turnoCaja.findFirst.mockResolvedValue(null)
+
+        await webhook('APROBADO')
+
+        expect(updates()).toEqual([
+          { where: { id: PAGO_ID }, data: expect.objectContaining({ turnoCajaId: null, motivoRevision: MOTIVO_REVISION_APROBADO_SIN_TURNO }) },
+          { where: { id: PAGO_ID }, data: { requiereRevision: true, motivoRevision: MOTIVO_REVISION_APROBADO_DE_MAS } },
+        ])
+        expect(tx.sesionMesa.updateMany).toHaveBeenCalled()
+      })
+
+      it('pagado de más con una marca anterior (otra notificación): no pisa el motivo', async () => {
+        pagoEnBase('rechazado', 'mercadopago', 'rechazado', { requiereRevision: true })
+        mockDivision.calcularTotalSesion.mockResolvedValue(1000)
+        tx.pago.findMany.mockResolvedValue([{ monto: 1200 }])
+
+        await webhook('APROBADO')
+
+        expect(updates()[1]).toEqual({ where: { id: PAGO_ID }, data: { requiereRevision: true } })
       })
 
       it('con turno y con la sesión ya cerrada: queda en la caja y marcado "sesión cerrada"', async () => {
