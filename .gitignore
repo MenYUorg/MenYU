@@ -58,3 +58,10 @@ apps/backend/prisma/migrations/*.sql.bak
 
 # Caché local de Wrangler (deploy de la landing)
 .wrangler/
+
+# Informe de la revisión de bugs (tanda 7) con debilidades todavía abiertas: no se publica hasta corregirlas (repo público)
+/docs/calidad/revision-bugs/13-transversal.md
+
+# Pruebas y borradores locales (no se versionan)
+/design-lab/
+/resultados/
