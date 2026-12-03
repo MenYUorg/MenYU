@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Check, ChefHat, ChevronRight, Clock, LogOut, Printer, RefreshCw } from 'lucide-react'
 import { api } from '../../services/api'
@@ -313,7 +313,9 @@ export function CocinaPage() {
   }, [])
   // Lo que el socket lee sin volver a suscribirse: qué pedidos tiene cocina ahora
   const pedidosRef = useRef<PedidoRico[]>([])
-  useEffect(() => { pedidosRef.current = pedidos })
+  // Con useLayoutEffect y no useEffect: el efecto pasivo puede correr después de que otro evento del socket ya llegó, y una
+  // edición pegada a la carga se ignoraba (fallaba a veces en el CI). El de layout corre en el mismo commit que dibuja la lista.
+  useLayoutEffect(() => { pedidosRef.current = pedidos })
   // Lo que el socket y las respuestas tardías leen sin volver a suscribirse; se sincronizan en efectos.
   const restauranteIdRef = useRef(restauranteId)
   const pestaniaRef = useRef<Pestania>(null)
