@@ -278,7 +278,7 @@ describe('MensajePage', () => {
       efectivo.mockReturnValue(new Promise<void>((r) => { terminar = r }) as never)
       await abrirMensaje()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
       expect(screen.getByRole('button', { name: 'Pagar toda la cuenta con Mercado Pago' })).toBeDisabled()
       fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta con Mercado Pago' }))
       await act(async () => { terminar() })
@@ -292,9 +292,9 @@ describe('MensajePage', () => {
       efectivo.mockRejectedValueOnce(new Error('Ya está pagada')).mockRejectedValueOnce('raro')
       await abrirMensaje()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
       expect(await screen.findByText('Ya está pagada')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
       expect(await screen.findByText('Error al registrar el pago en efectivo')).toBeInTheDocument()
     })
 

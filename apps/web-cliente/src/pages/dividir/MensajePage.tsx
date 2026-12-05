@@ -295,7 +295,7 @@ export function MensajePage() {
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
               }}
             >
-              {pagando === 'efectivo' ? <Spinner size="sm" /> : 'Pagar toda la cuenta en efectivo'}
+              {pagando === 'efectivo' ? <Spinner size="sm" /> : 'Llamar al mozo para pagar'}
             </button>
             <button
               onClick={pagarMercadoPago}

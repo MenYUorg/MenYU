@@ -130,7 +130,7 @@ describe('PagarPage', () => {
     await abrir()
 
     expect(await screen.findByText('—')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Llamar al mozo para pagar' })).toBeEnabled()
   })
 
   it('sin pedidos invita a ver el menú; "volver" también lleva al menú', async () => {
@@ -172,7 +172,7 @@ describe('PagarPage', () => {
       await abrir()
       await screen.findByText('Cuenta de la mesa')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
       expect(screen.getByRole('button', { name: 'Pagar toda la cuenta con Mercado Pago' })).toBeDisabled()
       await act(async () => { terminar() })
 
@@ -185,9 +185,9 @@ describe('PagarPage', () => {
       await abrir()
       await screen.findByText('Cuenta de la mesa')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
       expect(await screen.findByText('Esta sesión ya está completamente pagada')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
       expect(await screen.findByText('Error al registrar el pago en efectivo')).toBeInTheDocument()
     })
 
@@ -333,7 +333,7 @@ describe('PagarPage', () => {
 
       expect(inerte(screen.getByRole('heading', { level: 1, name: 'Pagar la cuenta', hidden: true }))).toBe(true)
       expect(inerte(screen.getByRole('table', { name: 'Cuenta de la mesa', hidden: true }))).toBe(true)
-      expect(inerte(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo', hidden: true }))).toBe(true)
+      expect(inerte(screen.getByRole('button', { name: 'Llamar al mozo para pagar', hidden: true }))).toBe(true)
       expect(inerte(screen.getByRole('dialog'))).toBe(false)
       expect(inerte(screen.getByRole('button', { name: 'Cancelar' }))).toBe(false)
     })
@@ -391,7 +391,7 @@ describe('PagarPage', () => {
       await abrir()
       await screen.findByRole('table', { name: 'Cuenta de la mesa' })
 
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
 
       expect(await screen.findByRole('alert')).toHaveTextContent('Esta sesión ya está completamente pagada')
     })
@@ -402,7 +402,7 @@ describe('PagarPage', () => {
       await abrir()
       await screen.findByRole('table', { name: 'Cuenta de la mesa' })
 
-      fireEvent.click(screen.getByRole('button', { name: 'Pagar toda la cuenta en efectivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Llamar al mozo para pagar' }))
 
       expect(await screen.findByText('✅')).toHaveAttribute('aria-hidden', 'true')
       expect(useAnunciadorStore.getState().mensaje).toBe('El mozo se va a acercar a la mesa a cobrar el total.')
